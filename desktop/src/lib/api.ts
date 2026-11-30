@@ -1,6 +1,6 @@
 // Thin bridge to the Rust side. Falls back to mock data when opened in a plain browser (npm run dev).
 import type {
-  ClusterNode, ClusterSnapshot, DiagReport, DiagStep, DiagVerdict, DiscoveredNode, DraftStatus, EngineView, HelperDelta, HelperReply, HelperView, ModelEntry, NodeRole, SplitEntry, SplitPlan,
+  ArticleRef, LibImage, ClusterNode, ClusterSnapshot, DiagReport, DiagStep, DiagVerdict, DiscoveredNode, DraftStatus, EngineView, HelperDelta, HelperReply, HelperView, ModelEntry, NodeRole, SplitEntry, SplitPlan,
   UpdateProgress, UpdateStatus,
 } from "./types";
 
@@ -271,9 +271,29 @@ export async function openExternal(url: string) {
 }
 
 // ---- agent tools (Rust commands). Each returns text for the model; screenshot also returns an image.
-export interface ToolOutput { text: string; image?: string }
+export interface ToolOutput { text: string; image?: string; cards?: ArticleRef[] }
+
+/** «Библиотека» tools: text for the model + article cards for the chat. */
+async function libraryTool(name: string, args: Record<string, unknown>): Promise<ToolOutput> {
+  if (name === "library_search" || name === "wiki_search") {
+    const hits = await librarySearch(String(args.query ?? ""), args.lang ? String(args.lang) : undefined, 8);
+    if (!hits.length) return { text: "в библиотеке ничего не найдено" };
+    const text = hits.map((h, i) => `[${i + 1}] ${h.title} — book: ${h.book}, path: ${h.path}${h.snippet ? `\n    ${h.snippet}` : ""}`).join("\n")
+      + "\n\nОткрой подходящую статью: library_open(book, path).";
+    return { text, cards: hits.slice(0, 5).map((h) => ({ title: h.title, book: h.book, bookTitle: h.bookTitle, path: h.path, snippet: h.snippet, images: h.images })) };
+  }
+  const a = await libraryRead(String(args.book ?? ""), String(args.path ?? ""));
+  const imgs = (a.images ?? []).slice(0, 4);
+  const pics = imgs.length
+    ? "\n\nКартинки статьи (если подходит — приложи одну в ответ отдельной строкой ![подпись](адрес), адрес ровно как здесь):\n"
+      + imgs.map((im) => `- ![${im.caption || "рисунок"}](${im.lib || "argus-lib://" + im.path.replace(/^\/content\//, "")})`).join("\n")
+    : "";
+  return { text: `«${a.title}» (${a.bookTitle || a.book}, ${a.path})\n\n${a.text}${pics}`,
+    cards: [{ title: a.title, book: a.book, bookTitle: a.bookTitle, path: a.path, snippet: a.text.replace(/\s+/g, " ").slice(0, 220), images: imgs }] };
+}
 
 export async function runTool(name: string, args: Record<string, unknown>): Promise<ToolOutput> {
+  if (name.startsWith("library_") || name.startsWith("wiki_")) return libraryTool(name, args);
   if (!isTauri) return mockTool(name, args);
   switch (name) {
     case "run_command": {
@@ -300,11 +320,10 @@ export async function runTool(name: string, args: Record<string, unknown>): Prom
       const hits = await ragSearch(String(args.query ?? ""), Number(args.k ?? 5));
       return { text: hits.length ? hits.map((h, i) => `[${i + 1}] ${h.source} (score ${h.score.toFixed(2)})\n${h.text}`).join("\n\n") : "ничего не найдено" };
     }
-    case "wiki_search": {
-      const hits = await kiwixSearch(String(args.query ?? ""));
-      return { text: hits.length ? hits.map((h) => `${h.title} — path: ${h.path}${h.snippet ? `\n  ${h.snippet}` : ""}`).join("\n") : "ничего не найдено" };
-    }
-    case "wiki_read": return { text: await kiwixRead(String(args.path ?? "")) };
+    case "wiki_search":
+    case "wiki_read":
+    case "library_search":
+    case "library_open": return libraryTool(name, args);
     case "subtask": {
       const k = String(args.kind ?? "summarize");
       const kind: SubtaskKind = k === "translate" || k === "extract" ? k : "summarize";
@@ -701,6 +720,13 @@ function mockAgentTurn(messages: ApiMessage[]): Promise<Completion> {
   return new Promise((r) => setTimeout(() => {
     if (last.role === "user") { mockStep = 0; }
     mockStep++;
+    const sys = String(messages.find((m) => m.role === "system")?.content ?? "");
+    if (/«Командир»|«Commander»/.test(sys)) { // demo: library first, then a calm answer with a reference
+      if (mockStep === 1) r({ content: "Сначала посмотрю в библиотеке.", toolCalls: [{ id: "c1", name: "library_search", arguments: JSON.stringify({ query: "очистка воды", lang: "ru" }) }] });
+      else if (mockStep === 2) r({ content: "Открою пошаговую инструкцию.", toolCalls: [{ id: "c2", name: "library_open", arguments: JSON.stringify({ book: "wikihow_ru_maxi", path: "/content/wikihow_ru_maxi/A/Как_очистить_воду_в_походе" }) }] });
+      else r({ content: "Спокойно, по шагам:\n\n1. Дайте воде отстояться и процедите через чистую ткань [2].\n2. Если есть уголь и песок — соберите фильтр слоями, как на схеме:\n\n![Самодельный фильтр: ткань, уголь, песок, гравий](argus-lib://wikihow_ru_maxi/I/Filter_layers.png)\n\n3. Прокипятите — фильтр не убивает микробы, кипячение надёжнее всего [1].\n4. Храните в чистой закрытой посуде [2].\n\nЕсли используете таблетки для обеззараживания — дозировку берите только из инструкции к средству и сверьте со статьёй [1].", toolCalls: [] });
+      return;
+    }
     if (mockStep === 1) r({ content: "Посмотрю, что лежит в домашней папке.", toolCalls: [{ id: "c1", name: "list_dir", arguments: JSON.stringify({ path: "~" }) }] });
     else if (mockStep === 2) r({ content: "", toolCalls: [{ id: "c2", name: "run_command", arguments: JSON.stringify({ command: "Get-ChildItem ~\\Desktop | Measure-Object", cwd: "~" }) }] });
     else r({ content: "Готово: на рабочем столе 14 файлов, в домашней папке — Documents, Downloads, Desktop.", toolCalls: [] });
@@ -804,11 +830,14 @@ export async function onQueueUpdate(cb: (s: QueueState) => void): Promise<() => 
 
 export interface RagStatus {
   folder: string; files: number; chunks: number; model: string; customUrl: string; indexing: boolean;
+  /** «Файлы телефонов»: also index folders shared in Argus Node («Папки для Argus») */
+  phones: boolean; phoneFiles: number;
   done: number; total: number; current: string; message: string; errors: string[];
 }
 export interface RagHit { source: string; text: string; score: number }
 export const ragStatus = () => (isTauri ? tauriInvoke<RagStatus>("rag_status") : noTauri());
-export const ragIndex = (folder: string, url: string | null) => (isTauri ? tauriInvoke<RagStatus>("rag_index", { folder, url }) : noTauri());
+export const ragIndex = (folder: string, url: string | null, phones?: boolean) =>
+  (isTauri ? tauriInvoke<RagStatus>("rag_index", { folder, url, phones: phones ?? null }) : noTauri());
 export const ragSearch = (query: string, k = 5) => (isTauri ? tauriInvoke<RagHit[]>("rag_search", { query, k }) : noTauri());
 export async function onRagProgress(cb: (s: RagStatus) => void): Promise<() => void> {
   if (!isTauri) return () => {};
@@ -817,10 +846,182 @@ export async function onRagProgress(cb: (s: RagStatus) => void): Promise<() => v
 }
 
 export interface KiwixInfo { url: string; base: string | null; phone: boolean }
-export interface KiwixBook { name: string; title: string; path: string; language: string; summary: string }
-export interface WikiHit { title: string; path: string; snippet: string; book: string }
-export const kiwixInfo = () => (isTauri ? tauriInvoke<KiwixInfo>("kiwix_info") : noTauri());
-export const kiwixSetUrl = (url: string) => (isTauri ? tauriInvoke<void>("kiwix_set_url", { url }) : noTauri());
-export const kiwixBooks = () => (isTauri ? tauriInvoke<KiwixBook[]>("kiwix_books") : noTauri());
-export const kiwixSearch = (q: string) => (isTauri ? tauriInvoke<WikiHit[]>("kiwix_search", { q }) : noTauri());
-export const kiwixRead = (path: string) => (isTauri ? tauriInvoke<string>("kiwix_read", { path }) : noTauri());
+export interface KiwixBook {
+  name: string; title: string; path: string; language: string; summary: string;
+  /** .zim bytes (0 = unknown) */ size: number; articleCount: number; mediaCount: number;
+  /** device id, "manual" or "usb" */ node: string; nodeLabel: string; base: string;
+}
+export interface WikiHit { title: string; path: string; snippet: string; book: string; bookTitle: string; nodeLabel: string; images?: LibImage[] }
+export interface LibrarySource { node: string; label: string; base: string; transport: string; ok: boolean; error: string; books: number }
+export interface LibraryOverview { url: string; sources: LibrarySource[]; books: KiwixBook[] }
+export interface LibraryArticle { book: string; path: string; title: string; text: string; bookTitle: string; nodeLabel: string; images?: LibImage[] }
+export interface LibraryContext { block: string; hits: WikiHit[] }
+
+export const kiwixInfo = () => (isTauri ? tauriInvoke<KiwixInfo>("kiwix_info") : Promise.resolve({ url: "", base: MOCK_LIB.sources[0].base, phone: true }));
+export const kiwixSetUrl = (url: string) => (isTauri ? tauriInvoke<void>("kiwix_set_url", { url }) : (MOCK_LIB.url = url, Promise.resolve()));
+export const kiwixBooks = () => (isTauri ? tauriInvoke<KiwixBook[]>("kiwix_books") : Promise.resolve(MOCK_LIB.books));
+export const kiwixSearch = (q: string) => librarySearch(q);
+export const kiwixRead = (path: string) => libraryRead("", path).then((a) => a.text);
+
+/** every source (nodes + manual URL) with its books */
+export const libraryOverview = (fresh = false) =>
+  isTauri ? tauriInvoke<LibraryOverview>("library_overview", { fresh }) : new Promise<LibraryOverview>((r) => setTimeout(() => r({ ...MOCK_LIB }), 300));
+export const librarySearch = (query: string, lang?: string, limit?: number) =>
+  isTauri ? tauriInvoke<WikiHit[]>("library_search", { query, lang: lang || null, limit: limit ?? null }) : mockLibSearch(query, lang, limit);
+export const librarySuggest = (query: string, book?: string) =>
+  isTauri ? tauriInvoke<WikiHit[]>("library_suggest", { query, book: book ?? null }) : mockLibSearch(query, undefined, 6).then((h) => h.map((x) => ({ ...x, snippet: "" })));
+export const libraryRead = (book: string, path: string) =>
+  isTauri ? tauriInvoke<LibraryArticle>("library_read", { book, path }) : Promise.resolve(mockArticle(book, path));
+export const libraryContext = (query: string, lang?: string) =>
+  isTauri ? tauriInvoke<LibraryContext | null>("library_context", { query, lang: lang || null })
+    : mockLibSearch(query, undefined, 3).then((hits) => hits.length ? { hits, block: hits.map((h, i) => `[${i + 1}] «${h.title}» — ${h.bookTitle}\n${h.snippet}`).join("\n\n") + "\n---\n\n" } : null);
+/** reader proxy base (http://127.0.0.1:port); null in the browser demo (the reader uses srcdoc) */
+export const libraryProxy = () => (isTauri ? tauriInvoke<string>("library_proxy") : Promise.resolve(null as string | null));
+/** [book, path] of the page the reader shows now (after following links inside it) */
+export const libraryCurrent = () => (isTauri ? tauriInvoke<[string, string] | null>("library_current") : Promise.resolve(null));
+
+/** "/content/<book>/<rest>" → [book, rest] */
+export function splitContentPath(path: string): [string, string] | null {
+  const m = /^\/?content\/([^/]+)\/?(.*)$/.exec(path.trim());
+  return m ? [m[1], m[2]] : null;
+}
+
+// ---- mock library: three nodes, five books (sample data for screenshots; no book content is bundled)
+const mb = (n: number) => n * 1024 * 1024;
+const MOCK_LIB: LibraryOverview = {
+  url: "",
+  sources: [
+    { node: "R58N9ABC", label: "Galaxy Note10+", base: "http://127.0.0.1:50163", transport: "usb", ok: true, error: "", books: 2 },
+    { node: "R52T1234", label: "Galaxy S20", base: "http://192.168.42.129:50063", transport: "tether", ok: true, error: "", books: 2 },
+    { node: "lan:192.168.1.77:50052", label: "Pixel 7 (Wi-Fi)", base: "http://192.168.1.77:50063", transport: "wifi", ok: true, error: "", books: 1 },
+  ],
+  books: [
+    { name: "wikipedia_ru_medicine_maxi", title: "Википедия: медицина", path: "/content/wikipedia_ru_medicine_maxi", language: "rus", summary: "Статьи Википедии о медицине и здоровье", size: mb(1630), articleCount: 61200, mediaCount: 30100, node: "R58N9ABC", nodeLabel: "Galaxy Note10+", base: "" },
+    { name: "wikihow_ru_maxi", title: "wikiHow (RU)", path: "/content/wikihow_ru_maxi", language: "rus", summary: "Пошаговые инструкции", size: mb(2950), articleCount: 23800, mediaCount: 120000, node: "R58N9ABC", nodeLabel: "Galaxy Note10+", base: "" },
+    { name: "wikipedia_en_medicine_maxi", title: "Wikipedia: Medicine", path: "/content/wikipedia_en_medicine_maxi", language: "eng", summary: "Wikipedia articles about medicine", size: mb(2010), articleCount: 73400, mediaCount: 41000, node: "R52T1234", nodeLabel: "Galaxy S20", base: "" },
+    { name: "gutenberg_ru_all", title: "Project Gutenberg (RU)", path: "/content/gutenberg_ru_all", language: "rus", summary: "Книги в общественном достоянии", size: mb(780), articleCount: 1900, mediaCount: 300, node: "R52T1234", nodeLabel: "Galaxy S20", base: "" },
+    { name: "wikivoyage_ru_all_maxi", title: "Викигид", path: "/content/wikivoyage_ru_all_maxi", language: "rus", summary: "Путеводитель", size: mb(310), articleCount: 7600, mediaCount: 9100, node: "lan:192.168.1.77:50052", nodeLabel: "Pixel 7 (Wi-Fi)", base: "" },
+  ],
+};
+// pictures: small diagrams generated locally (public/mock-lib, PIL), not real photos
+const MOCK_ARTICLES: { book: string; slug: string; title: string; snippet: string; body: string[]; pics?: [string, string][] }[] = [
+  { book: "wikipedia_ru_medicine_maxi", slug: "Обеззараживание_воды", title: "Обеззараживание воды", snippet: "Обеззараживание воды — уничтожение болезнетворных микроорганизмов: кипячение, хлорирование, фильтрация, ультрафиолет…",
+    body: ["Обеззараживание воды — комплекс мер по уничтожению болезнетворных бактерий и вирусов в воде.", "Самый простой способ в походных условиях — кипячение. Химические методы (хлор, йод) требуют точной дозировки по инструкции к средству.", "(Пример страницы для демонстрации. В приложении здесь открывается настоящая статья из .zim с картинками и стилями.)"],
+    pics: [["I/Boiling_pot.png", "Кипячение — самый надёжный способ обеззараживания"]] },
+  { book: "wikihow_ru_maxi", slug: "Как_очистить_воду_в_походе", title: "Как очистить воду в походе", snippet: "Отстаивание, фильтр из ткани и угля, кипячение не менее минуты…",
+    body: ["Шаг 1. Дайте воде отстояться и процедите её через чистую ткань.", "Шаг 2. Прокипятите.", "Шаг 3. Храните в чистой закрытой посуде."],
+    pics: [["I/Filter_layers.png", "Самодельный фильтр: ткань, уголь, песок, гравий"], ["I/Settling.png", "Отстаивание: муть оседает на дно"], ["I/Water_jug.png", "Храните в чистой закрытой посуде"]] },
+  { book: "wikipedia_ru_medicine_maxi", slug: "Переохлаждение", title: "Переохлаждение", snippet: "Гипотермия — состояние, при котором температура тела падает ниже нормы…",
+    pics: [["I/Warm_blanket.png", "Укрыть и согревать постепенно"]],
+    body: ["Переохлаждение (гипотермия) — понижение температуры тела ниже нормы.", "Первая помощь: укрыть от ветра и холода, снять мокрую одежду, согреть постепенно, дать тёплое питьё, если человек в сознании."] },
+  { book: "wikipedia_en_medicine_maxi", slug: "Water_purification", title: "Water purification", snippet: "Water purification is the process of removing undesirable chemicals, biological contaminants…",
+    body: ["Water purification is the process of removing undesirable chemicals, biological contaminants, suspended solids, and gases from water.", "(Sample page for the demo.)"] },
+  { book: "wikivoyage_ru_all_maxi", slug: "Байкал", title: "Байкал", snippet: "Байкал — озеро тектонического происхождения в южной части Восточной Сибири…",
+    body: ["Байкал — самое глубокое озеро на планете."] },
+];
+const mockPics = (a: (typeof MOCK_ARTICLES)[number]): LibImage[] => (a.pics ?? []).map(([p, caption]) => ({
+  path: `/content/${a.book}/${p}`, lib: `argus-lib://${a.book}/${p}`, caption }));
+const mockBookTitle = (b: string) => MOCK_LIB.books.find((x) => x.name === b)?.title ?? b;
+const mockNodeOf = (b: string) => MOCK_LIB.books.find((x) => x.name === b)?.nodeLabel ?? "";
+function mockLibSearch(q: string, lang?: string, limit = 20): Promise<WikiHit[]> {
+  const w = q.trim().toLowerCase().split(/\s+/).filter((x) => x.length > 2).map((x) => x.slice(0, 5));
+  const hits = MOCK_ARTICLES.filter((a) => {
+    const l = MOCK_LIB.books.find((b) => b.name === a.book)?.language ?? "";
+    if (lang && !(l.startsWith(lang) || (lang === "ru" && l === "rus") || (lang === "en" && l === "eng"))) return false;
+    const t = (a.title + " " + a.snippet).toLowerCase();
+    return !w.length || w.some((x) => t.includes(x));
+  });
+  const list = (hits.length ? hits : MOCK_ARTICLES.slice(0, 3)).slice(0, limit).map((a, i) => ({
+    title: a.title, path: `/content/${a.book}/A/${a.slug}`, snippet: a.snippet, book: a.book, bookTitle: mockBookTitle(a.book), nodeLabel: mockNodeOf(a.book),
+    images: i < 3 ? mockPics(a) : undefined,
+  }));
+  return new Promise((r) => setTimeout(() => r(list), 400));
+}
+function mockArticle(book: string, path: string): LibraryArticle {
+  const sp = splitContentPath(path);
+  const b = sp?.[0] ?? book;
+  const slug = (sp?.[1] ?? path).split("/").pop() ?? "";
+  const a = MOCK_ARTICLES.find((x) => x.slug === decodeURIComponent(slug)) ?? MOCK_ARTICLES[0];
+  return { book: b, path: `/content/${b}/A/${a.slug}`, title: a.title, text: a.body.join("\n\n"), bookTitle: mockBookTitle(b), nodeLabel: mockNodeOf(b), images: mockPics(a) };
+}
+/** demo reader page (srcdoc) */
+export function mockArticleHtml(path: string): string {
+  const slug = decodeURIComponent((splitContentPath(path)?.[1] ?? path).split("/").pop() ?? "");
+  const a = MOCK_ARTICLES.find((x) => x.slug === slug) ?? MOCK_ARTICLES[0];
+  const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  return `<!doctype html><meta charset="utf-8"><style>body{font:15px/1.6 Georgia,serif;max-width:760px;margin:24px auto;padding:0 20px;color:#202122;background:#fff}h1{font-weight:normal;border-bottom:1px solid #a2a9b1}figure{margin:16px 0;padding:8px;border:1px solid #c8ccd1;background:#f8f9fa;font-size:13px}.box{height:140px;background:linear-gradient(135deg,#9fc4d8,#d7e7c4)}</style>
+<h1>${esc(a.title)}</h1>${mockPics(a).slice(0, 1).map((im) => `<figure><img src="${new URL("mock-lib" + im.path, document.baseURI).href}" style="max-width:100%"><figcaption>${esc(im.caption)}</figcaption></figure>`).join("") || `<figure><div class="box"></div>Иллюстрация (демо)</figure>`}${a.body.map((p) => `<p>${esc(p)}</p>`).join("")}`;
+}
+
+// ---- «Командир» (commander.rs): local tables + «Сводка дня»
+export interface CmdPerson { id: string; name: string; skills: string; health: string; note: string }
+export interface CmdDuty { id: string; date: string; time: string; who: string; task: string }
+export interface CmdSupply { id: string; name: string; qty: number; unit: string; perDay: number; note: string }
+export interface CmdBarter { id: string; date: string; gave: string; got: string; with: string; note: string }
+export interface CmdSettings { autoDaily: boolean; dailyAt: string; remote: boolean }
+export interface CmdSummary { date: string; text: string; by: string; at: number }
+export interface CommanderData { people: CmdPerson[]; duties: CmdDuty[]; supplies: CmdSupply[]; barter: CmdBarter[]; settings: CmdSettings; lastSummary: CmdSummary | null }
+export type CmdTable = "people" | "duties" | "supplies" | "barter";
+
+export const commanderGet = () => (isTauri ? tauriInvoke<CommanderData>("commander_get") : Promise.resolve(structuredClone(MOCK_CMD)));
+export const commanderSaveRow = (table: CmdTable, row: object) =>
+  isTauri ? tauriInvoke<CommanderData>("commander_save_row", { table, row }) : mockCmdSave(table, row);
+export const commanderDeleteRow = (table: CmdTable, id: string) =>
+  isTauri ? tauriInvoke<CommanderData>("commander_delete_row", { table, id })
+    : (MOCK_CMD[table] = (MOCK_CMD[table] as { id: string }[]).filter((r) => r.id !== id) as never, Promise.resolve(structuredClone(MOCK_CMD)));
+export const commanderSetSettings = (settings: CmdSettings) =>
+  isTauri ? tauriInvoke<CommanderData>("commander_set_settings", { settings }) : (MOCK_CMD.settings = settings, Promise.resolve(structuredClone(MOCK_CMD)));
+export const commanderFacts = (today: string, lang: string) =>
+  isTauri ? tauriInvoke<string>("commander_facts", { today, lang }) : Promise.resolve(mockCmdFacts(today));
+export const commanderSummary = (today: string, lang: string) =>
+  isTauri ? tauriInvoke<CmdSummary>("commander_summary", { today, lang }) : new Promise<CmdSummary>((r) => setTimeout(() => {
+    const s = { date: today, by: "qwen3-4b (демо)", at: Math.floor(Date.now() / 1000), text:
+      "**Сводка дня**\n\n1. **Запасы:** меньше всего — питьевой воды (≈3 дня) и батареек АА (≈4 дня). Сегодня: набрать и прокипятить воду, проверить фонари, батарейки экономить.\n2. **Дежурства:** 08:00–12:00 Аня — вода и костёр; 20:00–00:00 Олег — ночной обход.\n3. **Здоровье:** у Миши кашель — тепло и питьё, следить за температурой.\n4. **Главное:** вода и тепло до вечера; обменять лишние консервы на батарейки." };
+    MOCK_CMD.lastSummary = s; r(s);
+  }, 1500));
+
+/** «хватит на N дней» (null: daily use not set) */
+export const daysLeft = (s: Pick<CmdSupply, "qty" | "perDay">) => (s.perDay > 0 ? Math.max(0, s.qty / s.perDay) : null);
+
+const MOCK_CMD: CommanderData = {
+  people: [
+    { id: "p1", name: "Аня", skills: "медсестра, первая помощь", health: "здорова", note: "" },
+    { id: "p2", name: "Олег", skills: "электрик, рация", health: "больное колено", note: "не носить тяжёлое" },
+    { id: "p3", name: "Миша", skills: "готовит, рыбалка", health: "кашель", note: "12 лет" },
+    { id: "p4", name: "Вера Петровна", skills: "шьёт, огород", health: "давление — таблетки свои", note: "" },
+  ],
+  duties: [
+    { id: "d1", date: "", time: "08:00–12:00", who: "Аня", task: "вода и костёр" },
+    { id: "d2", date: "", time: "20:00–00:00", who: "Олег", task: "ночной обход" },
+    { id: "d3", date: "", time: "12:00–16:00", who: "Миша", task: "дрова" },
+  ],
+  supplies: [
+    { id: "s1", name: "Питьевая вода", qty: 38, unit: "л", perDay: 12, note: "" },
+    { id: "s2", name: "Гречка", qty: 6, unit: "кг", perDay: 0.6, note: "" },
+    { id: "s3", name: "Консервы", qty: 22, unit: "шт", perDay: 3, note: "" },
+    { id: "s4", name: "Батарейки АА", qty: 16, unit: "шт", perDay: 4, note: "фонари и рация" },
+    { id: "s5", name: "Дрова", qty: 1.5, unit: "м³", perDay: 0.2, note: "" },
+  ],
+  barter: [
+    { id: "b1", date: "2026-11-28", gave: "2 банки тушёнки", got: "8 батареек АА", with: "сосед с 3-го этажа", note: "" },
+    { id: "b2", date: "2026-11-29", gave: "мешок картошки", got: "канистра 20 л", with: "Сергей (дача)", note: "" },
+  ],
+  settings: { autoDaily: false, dailyAt: "08:00", remote: false },
+  lastSummary: null,
+};
+let mockCmdN = 10;
+function mockCmdSave(table: CmdTable, row: object) {
+  const list = MOCK_CMD[table] as { id: string }[];
+  const r = { ...(row as { id?: string }) } as { id: string };
+  if (!r.id) r.id = `m${mockCmdN++}`;
+  const i = list.findIndex((x) => x.id === r.id);
+  if (i >= 0) list[i] = r; else list.push(r);
+  return Promise.resolve(structuredClone(MOCK_CMD));
+}
+function mockCmdFacts(today: string) {
+  const s = [...MOCK_CMD.supplies].sort((a, b) => (daysLeft(a) ?? 1e9) - (daysLeft(b) ?? 1e9));
+  return `Запасы:\n${s.map((x) => `- ${x.name}: ${x.qty} ${x.unit}, расход ${x.perDay}/день; ${daysLeft(x) != null ? `хватит на ${Math.floor(daysLeft(x)!)} дн.` : "расход не указан"}`).join("\n")}\n\nДежурства на ${today}:\n${MOCK_CMD.duties.filter((d) => !d.date || d.date === today).map((d) => `- ${d.time} · ${d.who} · ${d.task}`).join("\n")}\n\nЛюди:\n${MOCK_CMD.people.map((p) => `- ${p.name}; навыки: ${p.skills}; здоровье: ${p.health}`).join("\n")}`;
+}
+
+/** local calendar date YYYY-MM-DD (the Rust side has no time-zone library) */
+export const localDate = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;

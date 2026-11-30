@@ -13,6 +13,8 @@ import ParallelTest from "./components/ParallelTest";
 import FeaturesView from "./components/FeaturesView";
 import QueueView from "./components/QueueView";
 import KnowledgeView from "./components/KnowledgeView";
+import LibraryView from "./components/LibraryView";
+import CommanderView, { useCommanderDaily } from "./components/CommanderView";
 import UsbWizard from "./components/UsbWizard";
 import StatusBar from "./components/StatusBar";
 import LanDialog from "./components/LanDialog";
@@ -26,11 +28,15 @@ import AppearanceDialog from "./components/fx/AppearanceDialog";
 import { useAppearanceUi } from "./lib/theme";
 import { reattach, applyEngine } from "./lib/launch";
 import { setPlatform } from "./lib/agent";
+import SurvivalTour from "./components/survival/SurvivalTour";
+import { useSurvival } from "./lib/survival";
 
 export default function App() {
   const { view, setSnapshot, wizardOpen, lanDialog, netDiag, tourOpen, firstRunOpen, setRun, updateDialog, aboutOpen } = useCluster();
   const nodeAsk = useNodeToAsk();
+  useCommanderDaily(); // «Командир»: daily summary by itself (when turned on)
   const ui = useAppearanceUi();
+  const survivalTour = useSurvival((s) => s.tourOpen);
   const [splashDone, setSplashDone] = useState(0);
   const endSplash = useCallback(() => setSplashDone(useAppearanceUi.getState().splash), []);
 
@@ -98,6 +104,8 @@ export default function App() {
           {view === "features" && <FeaturesView />}
           {view === "queue" && <QueueView />}
           {view === "knowledge" && <KnowledgeView />}
+          {view === "library" && <LibraryView />}
+          {view === "commander" && <CommanderView />}
         </main>
       </div>
       <StatusBar />
@@ -108,6 +116,7 @@ export default function App() {
       {tourOpen && <Tour />}
       {aboutOpen && <AboutDialog />}
       {updateDialog ? <UpdateDialog /> : nodeAsk && !wizardOpen && !tourOpen && !firstRunOpen && <NodeUpdateDialog key={nodeAsk[0].id} node={nodeAsk[0]} version={nodeAsk[1]} />}
+      {survivalTour && <SurvivalTour />}
       <Toaster />
       <Fx />
       {ui.open && <AppearanceDialog onClose={() => ui.setOpen(false)} onSplash={ui.replaySplash} />}

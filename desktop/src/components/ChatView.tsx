@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import clsx from "clsx";
 import { Bot, Boxes, Check, Columns3, Copy, FolderSearch, Loader2, MessageSquarePlus, PanelRight, ScrollText, ShieldAlert, ShieldCheck, Trash2, X } from "lucide-react";
-import { useCluster, activeConversation, SYSTEM_PRESETS } from "../store/cluster";
-import { LLAMA_URL, chatErrorText, engineHasVision, featuresGet, invokeOptional, readyHelpers, restoreChatSession, routeTarget, saveChatSession, streamChat, trackGeneration, type ApiMessage } from "../lib/api";
+import { useCluster, activeConversation, SYSTEM_PRESETS, isCommanderPrompt } from "../store/cluster";
+import { LLAMA_URL, commanderFacts, libraryContext, localDate, chatErrorText, engineHasVision, featuresGet, invokeOptional, readyHelpers, restoreChatSession, routeTarget, saveChatSession, streamChat, trackGeneration, type ApiMessage } from "../lib/api";
 import type { RouteTarget } from "../lib/types";
 import { autoTitle, summarize, type SummaryJob } from "../lib/helpers";
 import Markdown from "./Markdown";
@@ -16,6 +16,19 @@ import PromptBar, { type Attachment, type ImageAttachment } from "./PromptBar";
 import QuickStart from "./QuickStart";
 import Drawer from "./Drawer";
 import { helperPct, useWide } from "../lib/ui";
+import { useLang } from "../lib/i18n";
+import type { ArticleRef } from "../lib/types";
+
+/** «Командир»: the preset prompt + the group's tables (people, today's duties, supplies) as context. */
+async function commanderSystem(prompt: string, preSearched: boolean): Promise<string> {
+  const en = useLang.getState().lang === "en";
+  const facts = await commanderFacts(localDate(), en ? "en" : "ru").catch(() => "");
+  let s = prompt;
+  if (preSearched) s += en ? "\n\nThe library search has already been done for you: the articles are in the user's message (there are no tools in this chat)."
+    : "\n\nПоиск в библиотеке уже сделан за тебя: статьи — в сообщении пользователя (инструментов в этом чате нет).";
+  if (facts.trim()) s += `\n\n${en ? "Group data (local tables)" : "Данные группы (локальные таблицы)"}:\n${facts}`;
+  return s;
+}
 
 /** Attach user photos as OpenAI content parts to the matching user messages of toApi() output. */
 function withImages(history: ChatMessage[], out: ApiMessage[]): ApiMessage[] {
@@ -112,6 +125,16 @@ export default function ChatView() {
   const onScroll = () => { const el = scroller.current; if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; };
 
   const sys = (): ChatMessage[] => (conv.systemPrompt.trim() ? [{ id: "sys", role: "system", content: conv.systemPrompt }] : []);
+  const commander = isCommanderPrompt(conv.systemPrompt);
+
+  // «Открыть в чате» (Библиотека): article text attached to the prompt of this new chat
+  const chatDraft = useCluster((x) => x.chatDraft);
+  const [draftFiles, setDraftFiles] = useState<Attachment[] | null>(null);
+  useEffect(() => {
+    if (!chatDraft) return;
+    setDraft(chatDraft.text); setDraftFiles(chatDraft.files);
+    useCluster.getState().clearChatDraft();
+  }, [chatDraft]);
 
   async function generate(history: ChatMessage[]) {
     const convId = conv.id;
@@ -124,7 +147,8 @@ export default function ChatView() {
       if (conv.agent) {
         const vision = await engineHasVision();
         setStep(0);
-        await runAgent(history, AGENT_SYSTEM(vision, dangerous) + (conv.systemPrompt ? `\n\n${conv.systemPrompt}` : ""),
+        const extra = commander ? await commanderSystem(conv.systemPrompt, false) : conv.systemPrompt;
+        await runAgent(history, AGENT_SYSTEM(vision, dangerous) + (extra ? `\n\n${extra}` : ""),
           { dangerous, vision, signal: ctrl.signal }, {
             push: (m) => st.pushMessage(m, convId),
             patch: (id, p) => st.patchMessage(id, p, convId),
@@ -141,22 +165,27 @@ export default function ChatView() {
       const lastUserMsg = [...history].reverse().find((m) => m.role === "user");
       const prompt = lastUserMsg?.content ?? "";
       const hasAtt = !!(lastUserMsg?.files?.length || lastUserMsg?.images?.length);
-      const [ctxRag, routed0] = await Promise.all([rag && prompt ? ragContext(prompt) : Promise.resolve(null), route(prompt, hasAtt)]);
-      const routed = rag && ctxRag ? null : routed0; // file context goes to the main model
+      const [ctxRag, routed0, ctxLib] = await Promise.all([rag && prompt ? ragContext(prompt) : Promise.resolve(null), route(prompt, hasAtt),
+        commander && prompt ? libraryContext(prompt).catch(() => null) : Promise.resolve(null)]);
+      const routed = (rag && ctxRag) || commander ? null : routed0; // file / library context goes to the main model
       if (rag && prompt && !ctxRag) st.pushToast("info", "В ваших файлах ничего не нашлось (или поиск недоступен) — отвечаю без них");
-      let apiMsgs = toApi([...sys(), ...history], false);
+      const sysMsgs = commander ? [{ id: "sys", role: "system" as const, content: await commanderSystem(conv.systemPrompt, !!ctxLib) }] : sys();
+      let apiMsgs = toApi([...sysMsgs, ...history], false);
       if (history.some((m) => m.images?.length)) {
         if (await engineHasVision()) apiMsgs = withImages(history, apiMsgs);
         else st.pushToast("warn", "Загруженная модель не видит изображения — фото не отправлены. Выберите модель со зрением (vision).");
       }
-      if (ctxRag) {
+      for (const block of [ctxRag?.block, ctxLib?.block]) {
+        if (!block) continue;
         const li = apiMsgs.map((a) => a.role).lastIndexOf("user");
         const a = apiMsgs[li];
-        if (a) apiMsgs[li] = { ...a, content: typeof a.content === "string" ? ctxRag.block + a.content
-          : Array.isArray(a.content) ? [{ type: "text", text: ctxRag.block }, ...a.content] : a.content };
+        if (a) apiMsgs[li] = { ...a, content: typeof a.content === "string" ? block + a.content
+          : Array.isArray(a.content) ? [{ type: "text", text: block }, ...a.content] : a.content };
       }
+      const cards: ArticleRef[] | undefined = ctxLib?.hits.length
+        ? ctxLib.hits.slice(0, 3).map((h) => ({ title: h.title, book: h.book, bookTitle: h.bookTitle, path: h.path, snippet: h.snippet, images: h.images })) : undefined;
       const aid = uid();
-      st.pushMessage({ id: aid, role: "assistant", content: "", pending: true, model: routed ? `${routed.model} · Помощник` : undefined, sources: ctxRag?.sources }, convId);
+      st.pushMessage({ id: aid, role: "assistant", content: "", pending: true, model: routed ? `${routed.model} · Помощник` : undefined, sources: ctxRag?.sources, cards }, convId);
       const t0 = performance.now(); let first = 0, n = 0, server = false;
       const onStats = (x: { tps: number; promptTps?: number; tokens: number; ttftMs?: number }) => {
         server = true; st.patchMessage(aid, { tps: x.tps, promptTps: x.promptTps, tokens: x.tokens, ttftMs: x.ttftMs }, convId);
@@ -230,6 +259,7 @@ export default function ChatView() {
   const lastUser = messages.map((m) => m.role).lastIndexOf("user");
   const lastAssistant = messages.map((m) => m.role).lastIndexOf("assistant");
   const draftUsed = useCallback(() => setDraft(null), []);
+  const draftFilesUsed = useCallback(() => setDraftFiles(null), []);
   // stable handlers so memoized messages don't re-render on every snapshot poll
   const regenRef = useRef(regenerate); regenRef.current = regenerate;
   const editRef = useRef(editLast); editRef.current = editLast;
@@ -308,6 +338,7 @@ export default function ChatView() {
           )}
         </div>
         <PromptBar busy={busy} disabled={!ready} onSend={send} onStop={stop} draft={draft} onDraftUsed={draftUsed} voiceUrl={voiceUrl}
+          draftFiles={draftFiles} onDraftFilesUsed={draftFilesUsed}
           hint={conv.agent ? `агент · шаг ${step}/${MAX_STEPS} · каждое действие подтверждается` : warming ? "прогрев… первый ответ может начаться чуть позже" : undefined}
           placeholder={ready ? (conv.agent ? "Задача для агента: например, «найди в Загрузках самый большой файл»" : `Запрос к ${run.model.name}…`)
             : run.status === "broken" ? "Движок остановлен — ждём ноды или нажмите «Перезапустить движок»"

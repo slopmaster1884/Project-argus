@@ -71,6 +71,8 @@ pub struct Settings {
     /// secured RPC (rpcauth.rs, docs/SECURITY.md): LAN node id -> node token (hex) received by PIN pairing.
     /// A node with a token is always reached through the authenticated forwarder, never in plain mode.
     pub rpc_tokens: HashMap<String, String>,
+    /// v2 «Режим выживания» (survival.rs)
+    pub survival: crate::survival::SurvivalCfg,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -90,7 +92,7 @@ impl Default for Settings {
                check_updates: true, skipped_version: None, skipped_node_version: None,
                roles: HashMap::new(), bench: HashMap::new(), roles_enabled: true, roles_v04: false, helper_model: String::new(),
                draft_enabled: false, draft_path: None, usb_tether: HashSet::new(), usb_tether_switched: HashSet::new(),
-               rpc_tokens: HashMap::new() }
+               rpc_tokens: HashMap::new(), survival: Default::default() }
     }
 }
 

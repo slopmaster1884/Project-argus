@@ -175,8 +175,16 @@ pub fn inspect(messages: &serde_json::Value) -> (String, bool) {
 async fn chat(sock: &mut TcpStream, st: &AppState, body: &[u8]) -> std::io::Result<()> {
     let Ok(mut req) = serde_json::from_slice::<serde_json::Value>(body) else { return json_err(sock, 400, "неверный JSON").await };
     let (prompt, attach) = inspect(&req["messages"]);
-    let target = crate::features::route(st, &prompt, attach).await;
+    let commander = crate::commander::remote_on(st) && !prompt.trim().is_empty();
+    // the library context is long: «Командир» always answers with the cluster model
+    let target = crate::features::route(st, &prompt, attach || commander).await;
     req["model"] = target.model.clone().into();
+    // «Командир» in chats (commander.settings.remote): its prompt + library articles; the cards go first as text
+    let mut cards = String::new();
+    if commander {
+        let hits = crate::commander::prepare_remote(st, &mut req["messages"], &prompt).await;
+        if !hits.is_empty() { cards = crate::kiwix::cards_text(&hits) + "\n"; }
+    }
     req["messages"] = crate::features::prepare_messages(&target.base, &req["messages"]).await;
     if req.get("stream").is_none() { req["stream"] = true.into(); }
     if target.kind == "helper" { req["chat_template_kwargs"] = serde_json::json!({ "enable_thinking": false }); }
@@ -194,6 +202,11 @@ async fn chat(sock: &mut TcpStream, st: &AppState, body: &[u8]) -> std::io::Resu
     let head = format!("HTTP/1.1 {code} {reason}\r\nContent-Type: {ctype}\r\nCache-Control: no-store\r\nX-Accel-Buffering: no\r\nX-Argus-Model: {}\r\nX-Argus-Kind: {}\r\nAccess-Control-Expose-Headers: X-Argus-Model, X-Argus-Kind\r\nConnection: close\r\n\r\n",
                        target.model.replace(['\r', '\n'], ""), target.kind);
     sock.write_all(head.as_bytes()).await?;
+    if code == 200 && !cards.is_empty() && ctype.starts_with("text/event-stream") {
+        // same shape as llama-server's stream: the page shows it as the beginning of the answer
+        let ev = serde_json::json!({ "choices": [{ "index": 0, "delta": { "content": cards } }] });
+        sock.write_all(format!("data: {ev}\n\n").as_bytes()).await?;
+    }
     loop {
         match resp.chunk().await {
             Ok(Some(c)) => { if sock.write_all(&c).await.is_err() { break; } let _ = sock.flush().await; } // phone closed ⇒ drop upstream

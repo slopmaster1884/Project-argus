@@ -7,6 +7,7 @@ import { useLang, useT, type Lang } from "../lib/i18n";
 import { useCluster } from "../store/cluster";
 import WebChatCard, { Toggle } from "./WebChatCard";
 import { toastError } from "../lib/errors";
+import SurvivalCard from "./survival/SurvivalCard";
 
 const MOCK: FView = {
   webchat: { enabled: false, pin: "123456" }, telegram: { enabled: false, token: "", allowedIds: [] },
@@ -66,6 +67,8 @@ export default function FeaturesView() {
     <div className="h-full overflow-y-auto bg-pl-bg0">
       <div className="mx-auto flex max-w-3xl flex-col gap-3 p-3">
         <h1 className="px-1 pt-1 text-sm text-pl-text">{t("f.title")}</h1>
+
+        <SurvivalCard />
 
         <WebChatCard view={view} onChange={(p) => save({ ...view, webchat: { ...view.webchat, ...p } })} />
 

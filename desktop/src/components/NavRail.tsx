@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { BookOpen, Boxes, ListTodo, Columns3, MessageSquareText, Network, Plug, Sparkles, Usb } from "lucide-react";
+import { BookOpen, Boxes, Library, Tent, ListTodo, Columns3, MessageSquareText, Network, Plug, Sparkles, Usb } from "lucide-react";
 import clsx from "clsx";
 import { useCluster, type View } from "../store/cluster";
 import { featuresGet } from "../lib/api";
@@ -14,6 +14,8 @@ const items: { id: View; label: I18nKey; icon: typeof Boxes }[] = [
   { id: "features", label: "nav.features", icon: Sparkles },
   { id: "queue", label: "nav.queue", icon: ListTodo },
   { id: "knowledge", label: "nav.knowledge", icon: BookOpen },
+  { id: "library", label: "nav.library", icon: Library },
+  { id: "commander", label: "nav.commander", icon: Tent },
 ];
 
 export default function NavRail() {

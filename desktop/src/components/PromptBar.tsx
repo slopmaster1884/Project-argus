@@ -43,9 +43,11 @@ async function toWav16k(blob: Blob): Promise<string> {
   return btoa(bin);
 }
 
-export default function PromptBar({ onSend, onStop, busy, disabled, placeholder, draft, onDraftUsed, hint, voiceUrl }: {
+export default function PromptBar({ onSend, onStop, busy, disabled, placeholder, draft, onDraftUsed, hint, voiceUrl, draftFiles, onDraftFilesUsed }: {
   onSend: (text: string, files: Attachment[], images: ImageAttachment[]) => void; onStop: () => void; busy: boolean; disabled?: boolean; placeholder?: string;
   draft?: string | null; onDraftUsed?: () => void; hint?: string; voiceUrl?: string;
+  /** files to attach (e.g. a library article from «Открыть в чате») */
+  draftFiles?: Attachment[] | null; onDraftFilesUsed?: () => void;
 }) {
   const pushToast = useCluster((s) => s.pushToast);
   const [text, setText] = useState("");
@@ -62,6 +64,7 @@ export default function PromptBar({ onSend, onStop, busy, disabled, placeholder,
     el.style.height = "0px"; el.style.height = Math.min(el.scrollHeight, 200) + "px";
   }, [text]);
   useEffect(() => { if (draft != null) { setText(draft); onDraftUsed?.(); ref.current?.focus(); } }, [draft, onDraftUsed]);
+  useEffect(() => { if (draftFiles?.length) { setFiles((x) => [...x.filter((f) => !draftFiles.some((d) => d.name === f.name)), ...draftFiles]); onDraftFilesUsed?.(); } }, [draftFiles, onDraftFilesUsed]);
   useEffect(() => () => { recorder.current?.state === "recording" && recorder.current.stop(); }, []);
   const empty = !text.trim() && !files.length && !images.length;
   const submit = () => { const t = text.trim(); if (empty || busy || disabled) return; onSend(t, files, images); setText(""); setFiles([]); setImages([]); };
