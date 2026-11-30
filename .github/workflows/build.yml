@@ -204,7 +204,7 @@ jobs:
         run: |
           set -e
           V=$(node -p "require('./desktop/src-tauri/tauri.conf.json').version")
-          [ "${GITHUB_REF_NAME}" = "v$V" ] || { echo "::error::tag ${GITHUB_REF_NAME} != app version v$V (tauri.conf.json)"; exit 1; }
+          case "${GITHUB_REF_NAME}" in "v$V"|"v$V"-*) ;; *) echo "::error::tag ${GITHUB_REF_NAME} != app version v$V (tauri.conf.json)"; exit 1 ;; esac
           mkdir -p dist
           cp artifacts/argus-windows/Argus-Setup.exe dist/
           cp artifacts/node-apk/node.apk dist/Argus-Node.apk
