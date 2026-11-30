@@ -2,9 +2,10 @@ import { useEffect, useState } from "react";
 import { FolderOpen } from "lucide-react";
 import clsx from "clsx";
 import GadsdenFlag from "./GadsdenFlag";
+import CustomKit from "./CustomKit";
 import { levelName } from "./SurvivalBadge";
 import { Toggle } from "../WebChatCard";
-import { LEVELS, bytes, pickFolder, useSurvival, type SurvivalCfg } from "../../lib/survival";
+import { LEVELS, bytes, pickFolder, presetIds, useSurvival, type SurvivalCfg } from "../../lib/survival";
 import { tr, useLang } from "../../lib/i18n";
 import { toastError } from "../../lib/errors";
 
@@ -63,7 +64,18 @@ export default function SurvivalCard() {
                 </button>
               );
             })}
+            <button onClick={() => save({ level: "custom", ...(cfg.custom.length ? {} : { custom: presetIds(status.items, status.fit || "min", cfg.pictures) }) })}
+              className={clsx("h-7 rounded border px-2.5", cfg.level === "custom" ? "border-pl-blue bg-pl-blue2/25 text-pl-text" : "border-pl-line2/70 bg-pl-bg3 text-pl-mute hover:text-pl-text")}>
+              {tr("Свой набор", "Custom kit")}{cfg.level === "custom" ? ` · ${bytes(status.levels.find((x) => x.id === "custom")?.bytes ?? 0, en)}` : ""}
+            </button>
           </div>
+          {cfg.level !== "custom" && (
+            <label className="mt-1.5 flex cursor-pointer items-center gap-2">
+              <input type="checkbox" className="accent-[rgb(var(--pl-blue2))]" checked={cfg.pictures} onChange={(e) => save({ pictures: e.target.checked })} />
+              <span>{tr("Википедия и Wikivoyage с картинками", "Wikipedia and Wikivoyage with images")}</span>
+            </label>
+          )}
+          {cfg.level === "custom" && <CustomKit className="mt-2" />}
         </div>
 
         <div className="grid gap-2 sm:grid-cols-3">

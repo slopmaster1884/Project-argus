@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Battery, CloudOff, Download, ExternalLink, FolderInput, HardDrive, Pause, Power, Smartphone, Usb, Wifi, X } from "lucide-react";
+import { ArrowLeft, Battery, CloudOff, Download, ExternalLink, FolderInput, HardDrive, Pause, Power, SlidersHorizontal, Smartphone, Usb, Wifi, X } from "lucide-react";
 import clsx from "clsx";
 import GadsdenFlag from "./GadsdenFlag";
-import { bytes, onSurvivalProgress, pickFolder, survivalDownload, survivalExport, survivalImport, survivalPause, useSurvival, type KitItem, type Level } from "../../lib/survival";
+import CustomKit from "./CustomKit";
+import { bytes, onSurvivalProgress, pickFolder, survivalDownload, survivalExport, survivalImport, survivalPause, useSurvival, type Choice, type KitItem } from "../../lib/survival";
 import { openExternal } from "../../lib/api";
 import { tr, useLang } from "../../lib/i18n";
 import { toastError } from "../../lib/errors";
 
-export const levelName = (l: Level | "") =>
-  l === "min" ? tr("Минимум", "Minimum") : l === "std" ? tr("Стандарт", "Standard") : l === "max" ? tr("Максимум", "Maximum") : tr("не влезает", "doesn't fit");
+export const levelName = (l: Choice | "") =>
+  l === "custom" ? tr("Свой набор", "Custom kit") : l === "min" ? tr("Минимум", "Minimum") : l === "std" ? tr("Стандарт", "Standard") : l === "max" ? tr("Максимум", "Maximum") : tr("не влезает", "doesn't fit");
 
 /** Polls survival_status and listens to survival-progress; mounted once (TopBar). */
 function useSurvivalSync() {
@@ -63,7 +64,7 @@ function Row({ icon, k, v, tone }: { icon: JSX.Element; k: string; v: string; to
   );
 }
 
-function stateTag(it: KitItem, en: boolean) {
+export function stateTag(it: KitItem, en: boolean) {
   const m: Record<string, [string, string]> = {
     ready: [en ? "verified" : "проверен", "text-pl-green border-pl-green/50"],
     unverified: [en ? "downloaded" : "скачан", "text-pl-green border-pl-green/40"],
@@ -81,6 +82,8 @@ export function SurvivalPanel() {
   const { status, setPanel, update } = useSurvival();
   const ref = useRef<HTMLDivElement>(null);
   const [showAll, setShowAll] = useState(false);
+  // ?survival-edit (mock screenshots): open straight on «Свой набор»
+  const [edit, setEdit] = useState(() => typeof location !== "undefined" && location.search.includes("survival-edit"));
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === "Escape") setPanel(false); };
     window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k);
@@ -99,12 +102,17 @@ export function SurvivalPanel() {
   return (
     <div className="fixed inset-0 z-40" onClick={() => setPanel(false)}>
       <div ref={ref} role="dialog" aria-label={tr("Статус набора", "Kit status")} onClick={(e) => e.stopPropagation()}
-        className="anim-pop absolute right-3 top-12 flex max-h-[calc(100vh-4.5rem)] w-[420px] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-xl border border-pl-line2/70 bg-pl-bg1/95 shadow-2xl backdrop-blur-md">
+        className={clsx("anim-pop absolute right-3 top-12 flex max-h-[calc(100vh-4.5rem)] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-xl border border-pl-line2/70 bg-pl-bg1/95 shadow-2xl backdrop-blur-md", edit ? "w-[600px]" : "w-[420px]")}>
         <div className="panel-head gap-2">
-          <span className="flex items-center gap-2"><GadsdenFlag size={12} /> {tr("Статус набора", "Kit status")}</span>
+          {edit
+            ? <button className="flex items-center gap-2 hover:text-pl-text" onClick={() => setEdit(false)} title={tr("К статусу", "Back to status")}><ArrowLeft size={12} /> {tr("Свой набор", "Custom kit")}</button>
+            : <span className="flex items-center gap-2"><GadsdenFlag size={12} /> {tr("Статус набора", "Kit status")}</span>}
           <span className="ml-auto tag border border-pl-line2 normal-case text-pl-mute">{levelName(status.level)}</span>
           <button onClick={() => setPanel(false)} className="text-pl-dim hover:text-pl-text" title={tr("Закрыть", "Close")}><X size={13} /></button>
         </div>
+        {edit ? (
+          <div className="min-h-0 flex-1 overflow-y-auto p-3"><CustomKit /></div>
+        ) : (
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
           <section>
             <div className="flex items-baseline justify-between text-xs">
@@ -142,7 +150,12 @@ export function SurvivalPanel() {
           </section>
 
           <section>
-            <div className="label mb-1.5">{tr("Состав", "Contents")}</div>
+            <div className="mb-1.5 flex items-center">
+              <span className="label">{tr("Состав", "Contents")}</span>
+              <button className="ml-auto flex items-center gap-1 text-2xs text-pl-blue hover:underline" onClick={() => setEdit(true)}>
+                <SlidersHorizontal size={10} /> {tr("Свой набор: что качать", "Custom kit: what to download")}
+              </button>
+            </div>
             <ul className="space-y-1">
               {shown.map((it) => (
                 <li key={it.id} className="flex items-center gap-2 text-xs">
@@ -162,6 +175,7 @@ export function SurvivalPanel() {
             {lvlItems.length > 7 && <button className="mt-1 text-2xs text-pl-blue hover:underline" onClick={() => setShowAll(!showAll)}>{showAll ? tr("свернуть", "less") : `${tr("ещё", "more")} ${lvlItems.length - 7}`}</button>}
           </section>
         </div>
+        )}
         <div className="flex flex-wrap items-center gap-2 border-t border-pl-line/70 bg-pl-bg2 px-3 py-2.5">
           {dl.running && dl.task === "download"
             ? <button className="btn" onClick={() => act(survivalPause)}><Pause size={12} /> {tr("Пауза", "Pause")}</button>

@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "updated": "2026-11-30",
   "models": [
     {
@@ -15,7 +15,12 @@
       "params": "4B",
       "minRamGb": 4,
       "tier": "small",
-      "notes": "Base huihui-ai/Huihui-Qwen3-4B-Instruct-2507-abliterated; GGUF ctx 262144; non-thinking Instruct-2507. HEAD on resolve URL returned x-linked-size/x-linked-etag matching. Alternative (thinking-capable): mradermacher/Qwen3-4B-abliterated-GGUF / Qwen3-4B-abliterated.Q4_K_M.gguf, 2497280704 B, sha256 655eb731037f42b66ada10ecc36681e1f46450f7010b32978ca4a9359a5e1302 (base mlabonne/Qwen3-4B-abliterated, apache-2.0, ctx 40960). minRamGb is an estimate (file + KV cache + OS), not measured."
+      "notes": "Base huihui-ai/Huihui-Qwen3-4B-Instruct-2507-abliterated; GGUF ctx 262144; non-thinking Instruct-2507. HEAD on resolve URL returned x-linked-size/x-linked-etag matching. Alternative (thinking-capable): mradermacher/Qwen3-4B-abliterated-GGUF / Qwen3-4B-abliterated.Q4_K_M.gguf, 2497280704 B, sha256 655eb731037f42b66ada10ecc36681e1f46450f7010b32978ca4a9359a5e1302 (base mlabonne/Qwen3-4B-abliterated, apache-2.0, ctx 40960). minRamGb is an estimate (file + KV cache + OS), not measured.",
+      "lang": "multi",
+      "about": {
+        "ru": "Быстрая маленькая модель 4B: чат, пересказ статей. Идёт на ноутбуке и телефоне (~4 ГБ ОЗУ).",
+        "en": "Fast small 4B model: chat, article summaries. Runs on a laptop or phone (~4 GB RAM)."
+      }
     },
     {
       "id": "qwen3-8b-abliterated-v2",
@@ -30,7 +35,12 @@
       "params": "8B",
       "minRamGb": 8,
       "tier": "medium",
-      "notes": "Base huihui-ai/Huihui-Qwen3-8B-abliterated-v2; GGUF ctx 40960; hybrid thinking (Qwen3 original). ~112k downloads, most popular 8B abliterated GGUF found. minRamGb is an estimate."
+      "notes": "Base huihui-ai/Huihui-Qwen3-8B-abliterated-v2; GGUF ctx 40960; hybrid thinking (Qwen3 original). ~112k downloads, most popular 8B abliterated GGUF found. minRamGb is an estimate.",
+      "lang": "multi",
+      "about": {
+        "ru": "Модель 8B: заметно умнее 4B, умеет «думать». Нужно ~8 ГБ ОЗУ/VRAM.",
+        "en": "8B model: noticeably smarter than 4B, can “think”. Needs ~8 GB RAM/VRAM."
+      }
     },
     {
       "id": "qwen3-30b-a3b-instruct-2507-abliterated",
@@ -45,7 +55,12 @@
       "params": "30B-A3B",
       "minRamGb": 24,
       "tier": "large",
-      "notes": "Base huihui-ai/Huihui-Qwen3-30B-A3B-Instruct-2507-abliterated; GGUF ctx 262144; MoE 3B active -> fast on CPU / RAM-offload. ~264k downloads. Single-file (not split). minRamGb is an estimate (RAM+VRAM combined)."
+      "notes": "Base huihui-ai/Huihui-Qwen3-30B-A3B-Instruct-2507-abliterated; GGUF ctx 262144; MoE 3B active -> fast on CPU / RAM-offload. ~264k downloads. Single-file (not split). minRamGb is an estimate (RAM+VRAM combined).",
+      "lang": "multi",
+      "about": {
+        "ru": "Большая MoE-модель 30B (активно 3B): лучшее качество, быстрая даже на CPU. Нужно ~24 ГБ ОЗУ+VRAM.",
+        "en": "Large 30B MoE model (3B active): best quality, fast even on CPU. Needs ~24 GB RAM+VRAM."
+      }
     }
   ],
   "zim": [
@@ -59,7 +74,32 @@
       "sha256": "be67a1b14cde2ceb74cd173606da367e238b7b5812e2a2e87de124899e912c7d",
       "license": "CC BY-SA 4.0 (text; images under their own licenses)",
       "category": "encyclopedia",
-      "essential": false
+      "essential": false,
+      "group": "wikipedia_ru",
+      "variant": "nopic",
+      "about": {
+        "ru": "Вся русская Википедия: ~2 млн статей.",
+        "en": "The whole Russian Wikipedia: ~2M articles."
+      }
+    },
+    {
+      "id": "wikipedia_ru_maxi",
+      "name": "Wikipedia RU (maxi, with images)",
+      "lang": "ru",
+      "file": "wikipedia_ru_all_maxi_2026-10.zim",
+      "url": "https://download.kiwix.org/zim/wikipedia/wikipedia_ru_all_maxi_2026-10.zim",
+      "bytes": 37105728413,
+      "sha256": "8f1e7ad75c3d44a5837f2ec2a60eb93723d2fcd2ae45a526bf921694ad08ba31",
+      "license": "CC BY-SA 4.0 (text; images under their own licenses)",
+      "category": "encyclopedia",
+      "essential": false,
+      "group": "wikipedia_ru",
+      "variant": "maxi",
+      "about": {
+        "ru": "Вся русская Википедия: ~2 млн статей.",
+        "en": "The whole Russian Wikipedia: ~2M articles."
+      },
+      "notes": "bytes = Content-Length (HEAD, 2026-11-30), sha256 = Kiwix '<url>.sha256' sidecar"
     },
     {
       "id": "wikipedia_en_nopic",
@@ -72,7 +112,32 @@
       "license": "CC BY-SA 4.0 (text; images under their own licenses)",
       "category": "encyclopedia",
       "essential": false,
-      "notes": "Kiwix has no 'maxi nopic' flavour: only 'nopic' (this) or 'maxi' (with images, wikipedia_en_all_maxi_2026-08.zim). Latest EN nopic is 2026-06."
+      "notes": "Latest EN nopic is 2026-06 (maxi is newer, 2026-08).",
+      "group": "wikipedia_en",
+      "variant": "nopic",
+      "about": {
+        "ru": "Вся английская Википедия: ~7 млн статей.",
+        "en": "The whole English Wikipedia: ~7M articles."
+      }
+    },
+    {
+      "id": "wikipedia_en_maxi",
+      "name": "Wikipedia EN (maxi, with images)",
+      "lang": "en",
+      "file": "wikipedia_en_all_maxi_2026-08.zim",
+      "url": "https://download.kiwix.org/zim/wikipedia/wikipedia_en_all_maxi_2026-08.zim",
+      "bytes": 127418087648,
+      "sha256": "34162d18b9f96f494eac48a73a309c72e0bc95d85f76be405d0f5de795854aa6",
+      "license": "CC BY-SA 4.0 (text; images under their own licenses)",
+      "category": "encyclopedia",
+      "essential": false,
+      "group": "wikipedia_en",
+      "variant": "maxi",
+      "about": {
+        "ru": "Вся английская Википедия: ~7 млн статей.",
+        "en": "The whole English Wikipedia: ~7M articles."
+      },
+      "notes": "bytes = Content-Length (HEAD, 2026-11-30), sha256 = Kiwix '<url>.sha256' sidecar"
     },
     {
       "id": "mdwiki_en_maxi",
@@ -85,7 +150,11 @@
       "license": "CC BY-SA (text, per mdwiki.org footer); MDWiki also allows CC BY-NC / ND images and videos",
       "category": "medical",
       "essential": true,
-      "notes": "OPDS lists the default-flavour mdwiki_en_all_2025-11.zim at ~10.75 GB (likely includes video); maxi is the 2.3 GB one."
+      "notes": "OPDS lists the default-flavour mdwiki_en_all_2025-11.zim at ~10.75 GB (likely includes video); maxi is the 2.3 GB one.",
+      "about": {
+        "ru": "Медицинская энциклопедия WikiMed: болезни, лекарства, дозировки, первая помощь.",
+        "en": "WikiMed medical encyclopedia: diseases, drugs, doses, first aid."
+      }
     },
     {
       "id": "ifixit_en",
@@ -98,7 +167,11 @@
       "license": "CC BY-NC-SA 3.0",
       "category": "repair",
       "essential": true,
-      "notes": "NonCommercial: link to Kiwix only; do not rehost in a paid/commercial product."
+      "notes": "NonCommercial: link to Kiwix only; do not rehost in a paid/commercial product.",
+      "about": {
+        "ru": "Инструкции по ремонту техники, авто, бытовых вещей — с фото.",
+        "en": "Repair guides for electronics, cars, household things — with photos."
+      }
     },
     {
       "id": "wikivoyage_en_nopic",
@@ -110,7 +183,32 @@
       "sha256": "4305c50550f065d83e70f75fd1d2016a694f5d67aa1e0ef00fdf6bb74fc092ac",
       "license": "CC BY-SA 4.0 (text; images under their own licenses)",
       "category": "travel",
-      "essential": false
+      "essential": false,
+      "group": "wikivoyage_en",
+      "variant": "nopic",
+      "about": {
+        "ru": "Путеводитель: города, дороги, транспорт, где укрыться.",
+        "en": "Travel guide: cities, roads, transport, where to stay."
+      }
+    },
+    {
+      "id": "wikivoyage_en_maxi",
+      "name": "Wikivoyage EN (maxi, with images)",
+      "lang": "en",
+      "file": "wikivoyage_en_all_maxi_2026-09.zim",
+      "url": "https://download.kiwix.org/zim/wikivoyage/wikivoyage_en_all_maxi_2026-09.zim",
+      "bytes": 1071168673,
+      "sha256": "ebaf235b4f95aa7f8666e0a613578577569eb6c81562ebcf397a7ba52173c848",
+      "license": "CC BY-SA 4.0 (text; images under their own licenses)",
+      "category": "travel",
+      "essential": false,
+      "group": "wikivoyage_en",
+      "variant": "maxi",
+      "about": {
+        "ru": "Путеводитель: города, дороги, транспорт, где укрыться.",
+        "en": "Travel guide: cities, roads, transport, where to stay."
+      },
+      "notes": "bytes = Content-Length (HEAD, 2026-11-30), sha256 = Kiwix '<url>.sha256' sidecar"
     },
     {
       "id": "wikivoyage_ru_nopic",
@@ -123,7 +221,31 @@
       "license": "CC BY-SA 4.0 (text; images under their own licenses)",
       "category": "travel",
       "essential": true,
-      "notes": "Maxi variant (with images): wikivoyage_ru_all_maxi_2026-09.zim, 576524986 B, sha256 223ed1da7651e36c9019e23b4cba9948124eacdb1e424894bb7d4c9c8776369a."
+      "group": "wikivoyage_ru",
+      "variant": "nopic",
+      "about": {
+        "ru": "Путеводитель на русском: города, дороги, транспорт.",
+        "en": "Russian travel guide: cities, roads, transport."
+      }
+    },
+    {
+      "id": "wikivoyage_ru_maxi",
+      "name": "Wikivoyage RU (maxi, with images)",
+      "lang": "ru",
+      "file": "wikivoyage_ru_all_maxi_2026-09.zim",
+      "url": "https://download.kiwix.org/zim/wikivoyage/wikivoyage_ru_all_maxi_2026-09.zim",
+      "bytes": 576524986,
+      "sha256": "223ed1da7651e36c9019e23b4cba9948124eacdb1e424894bb7d4c9c8776369a",
+      "license": "CC BY-SA 4.0 (text; images under their own licenses)",
+      "category": "travel",
+      "essential": true,
+      "group": "wikivoyage_ru",
+      "variant": "maxi",
+      "about": {
+        "ru": "Путеводитель на русском: города, дороги, транспорт.",
+        "en": "Russian travel guide: cities, roads, transport."
+      },
+      "notes": "bytes = Content-Length (HEAD, 2026-11-30), sha256 = Kiwix '<url>.sha256' sidecar"
     },
     {
       "id": "zimgit_post_disaster",
@@ -136,7 +258,11 @@
       "license": null,
       "category": "survival",
       "essential": true,
-      "notes": "Exists in Kiwix catalog (name zimgit-post-disaster_en). 108 third-party PDFs behind an HTML index (poor for HTML-only RAG indexing). License 'Not set' in openZIM CMS; each PDF keeps its own license — link to Kiwix, do not rehost."
+      "notes": "Exists in Kiwix catalog (name zimgit-post-disaster_en). 108 third-party PDFs behind an HTML index (poor for HTML-only RAG indexing). License 'Not set' in openZIM CMS; each PDF keeps its own license — link to Kiwix, do not rehost.",
+      "about": {
+        "ru": "108 PDF после бедствий: вода, укрытие, санитария, медицина, связь.",
+        "en": "108 post-disaster PDFs: water, shelter, sanitation, medicine, comms."
+      }
     },
     {
       "id": "zimgit_water",
@@ -149,7 +275,11 @@
       "license": null,
       "category": "survival",
       "essential": false,
-      "notes": "Extra, small. Same zimgit PDF-collection caveats; license not set in catalog."
+      "notes": "Extra, small. Same zimgit PDF-collection caveats; license not set in catalog.",
+      "about": {
+        "ru": "Подборка PDF про воду: поиск, очистка, хранение.",
+        "en": "PDF collection on water: finding, treating, storing."
+      }
     },
     {
       "id": "zimgit_medicine",
@@ -162,7 +292,11 @@
       "license": null,
       "category": "medical",
       "essential": false,
-      "notes": "Extra, small. Same zimgit PDF-collection caveats; license not set in catalog."
+      "notes": "Extra, small. Same zimgit PDF-collection caveats; license not set in catalog.",
+      "about": {
+        "ru": "Подборка медицинских PDF для полевых условий.",
+        "en": "Field medicine PDF collection."
+      }
     }
   ],
   "docs": [
@@ -174,7 +308,12 @@
       "sha256": null,
       "license": "Hesperian Open Copyright Policy: non-commercial print copying allowed with credit; ANY digital use/distribution requires written permission (permissions@hesperian.org)",
       "redistributable": false,
-      "notes": "Только ручная загрузка. Free PDFs exist but split into ~30 chapter files whose names change; Hesperian asks to link the hub page, not PDFs, and forbids posting copies on other sites. Example chapter URL (front matter): https://hesperian.org/wp-content/uploads/pdf/en_wtnd_2025/en_wtnd_2025_fm.pdf"
+      "notes": "Только ручная загрузка. Free PDFs exist but split into ~30 chapter files whose names change; Hesperian asks to link the hub page, not PDFs, and forbids posting copies on other sites. Example chapter URL (front matter): https://hesperian.org/wp-content/uploads/pdf/en_wtnd_2025/en_wtnd_2025_fm.pdf",
+      "lang": "en",
+      "about": {
+        "ru": "«Там, где нет доктора» — классика медицины без врача.",
+        "en": "“Where There Is No Doctor” — the classic on care without a doctor."
+      }
     },
     {
       "id": "atp_3_50_21_survival",
@@ -184,7 +323,12 @@
       "sha256": "440035273e6e2ddab5f6ba8b79a4b0d5c901f3804538998381b343092512a813",
       "license": "Public domain (US Government work); 'Approved for public release; distribution is unlimited'",
       "redistributable": true,
-      "notes": "Official APD URL, downloaded and hashed 2026-11-30. Mirror: https://archive.org/details/survival-atp-3-50-21"
+      "notes": "Official APD URL, downloaded and hashed 2026-11-30. Mirror: https://archive.org/details/survival-atp-3-50-21",
+      "lang": "en",
+      "about": {
+        "ru": "Действующее наставление армии США по выживанию: вода, огонь, укрытие, еда, ориентирование.",
+        "en": "Current US Army survival manual: water, fire, shelter, food, navigation."
+      }
     },
     {
       "id": "fm_21_76_survival",
@@ -194,7 +338,12 @@
       "sha256": "8498a427a6338156fa0b7c0ad4aeaeba6ff57106d6cc652efd0df643a688a481",
       "license": "Public domain (US Government work; archive.org marks Public Domain)",
       "redistributable": true,
-      "notes": "Retyped citizen reprint (233 pp), not an official scan; superseded by FM 3-05.70 (2002) and ATP 3-50.21 (2018). Note FM 3-05.70 copies online carry a 2003 limited-distribution marking — prefer ATP 3-50.21."
+      "notes": "Retyped citizen reprint (233 pp), not an official scan; superseded by FM 3-05.70 (2002) and ATP 3-50.21 (2018). Note FM 3-05.70 copies online carry a 2003 limited-distribution marking — prefer ATP 3-50.21.",
+      "lang": "en",
+      "about": {
+        "ru": "Старое (1992) наставление по выживанию FM 21-76, перенабранный текст.",
+        "en": "The old (1992) FM 21-76 survival manual, retyped text."
+      }
     },
     {
       "id": "tc_4_02_1_first_aid",
@@ -204,7 +353,12 @@
       "sha256": "03a9505bd7fa1f5a13b2ea89b18d9ac1d0d2f9bdd50b0806eb1c692b19004791",
       "license": "Public domain (US Government work); 'Approved for public release; distribution is unlimited'",
       "redistributable": true,
-      "notes": "INACTIVE on armypubs; the original APD PDF URL (ARN14135-TC_4-02.1-002-WEB-3.pdf) now returns an error page. Wikimedia Commons copy (120 pp) verified. Superseded 23 Mar 2026 by ATP 4-02.11 (see next entry)."
+      "notes": "INACTIVE on armypubs; the original APD PDF URL (ARN14135-TC_4-02.1-002-WEB-3.pdf) now returns an error page. Wikimedia Commons copy (120 pp) verified. Superseded 23 Mar 2026 by ATP 4-02.11 (see next entry).",
+      "lang": "en",
+      "about": {
+        "ru": "Первая помощь армии США (2016–2018), заменено ATP 4-02.11.",
+        "en": "US Army first aid (2016–2018), superseded by ATP 4-02.11."
+      }
     },
     {
       "id": "atp_4_02_11_first_aid",
@@ -214,7 +368,12 @@
       "sha256": "a4a0650f5bb14c1c7163b9b1e9f08bcc012fb3fe49ea4432f0ccaffb9af86542",
       "license": "Public domain (US Government work); 'Approved for public release, distribution is unlimited'",
       "redistributable": true,
-      "notes": "Current official first-aid manual, 254 pp. Recommended over TC 4-02.1."
+      "notes": "Current official first-aid manual, 254 pp. Recommended over TC 4-02.1.",
+      "lang": "en",
+      "about": {
+        "ru": "Первая помощь и помощь раненым (2026): кровотечения, ожоги, переломы.",
+        "en": "First aid and casualty care (2026): bleeding, burns, fractures."
+      }
     },
     {
       "id": "who_gdwq_4e_add3",
@@ -224,7 +383,12 @@
       "sha256": "9603875ca81f243405b7994f0110d25c77c7518c0582eca20ba321e682c26f39",
       "license": "CC BY-NC-SA 3.0 IGO",
       "redistributable": true,
-      "notes": "Redistribution allowed for non-commercial use with citation, no WHO logo. ISBN 978-92-4-012122-5. Landing page: https://www.who.int/publications/i/item/9789240121225. IRIS bitstream URL may change; hash pins this file."
+      "notes": "Redistribution allowed for non-commercial use with citation, no WHO logo. ISBN 978-92-4-012122-5. Landing page: https://www.who.int/publications/i/item/9789240121225. IRIS bitstream URL may change; hash pins this file.",
+      "lang": "en",
+      "about": {
+        "ru": "ВОЗ: нормы качества питьевой воды.",
+        "en": "WHO drinking-water quality guidelines."
+      }
     },
     {
       "id": "who_tn05_point_of_use",
@@ -234,7 +398,12 @@
       "sha256": "49cb198f80464c6245c6bf6c99e3b9d14f8c6ae75b97bf9add8c7daacb503c3e",
       "license": "© World Health Organization 2013. All rights reserved",
       "redistributable": false,
-      "notes": "Только ручная загрузка (all rights reserved). All 15 WEDC/WHO WASH-in-emergencies notes in one PDF: https://wedc-knowledge.lboro.ac.uk/resources/who_notes/WHO_TNE_ALL.pdf (13587357 B, sha256 0c5fa95490f87bb434f8af5a8d5118ec888cad77e499888f20875f16f4e732d3), same © WHO 2013 notice."
+      "notes": "Только ручная загрузка (all rights reserved). All 15 WEDC/WHO WASH-in-emergencies notes in one PDF: https://wedc-knowledge.lboro.ac.uk/resources/who_notes/WHO_TNE_ALL.pdf (13587357 B, sha256 0c5fa95490f87bb434f8af5a8d5118ec888cad77e499888f20875f16f4e732d3), same © WHO 2013 notice.",
+      "lang": "en",
+      "about": {
+        "ru": "ВОЗ: как обеззаразить воду дома в ЧС.",
+        "en": "WHO: treating drinking water at home in an emergency."
+      }
     },
     {
       "id": "sphere_handbook_2018",
@@ -244,7 +413,12 @@
       "sha256": "eeb7e680c296e15389ca8a1e5882a3796f23cbba31cfb21dd4661332c4c8cf63",
       "license": "© Sphere Association 2018, all rights reserved; reproduction without fee for educational/training use with acknowledgment; posting online/reuse needs prior written permission",
       "redistributable": false,
-      "notes": "Только ручная загрузка. Old URL spherestandards.org/wp-content/uploads/... returns 403; current file is on Sphere's S3 (linked from https://spherestandards.org/handbook/handbook-editions/). A 2026–2028 revision is under way."
+      "notes": "Только ручная загрузка. Old URL spherestandards.org/wp-content/uploads/... returns 403; current file is on Sphere's S3 (linked from https://spherestandards.org/handbook/handbook-editions/). A 2026–2028 revision is under way.",
+      "lang": "en",
+      "about": {
+        "ru": "Сфера: минимальные стандарты гуманитарной помощи (вода, еда, жильё, медицина).",
+        "en": "Sphere: minimum humanitarian standards (water, food, shelter, health)."
+      }
     },
     {
       "id": "msf_clinical_guidelines",
@@ -254,7 +428,12 @@
       "sha256": "2064d79c7491079091caf6018fa957eabc5ef087e382081a65cde23aebf8a988",
       "license": "© Médecins Sans Frontières, all rights reserved; no reproduction without prior permission",
       "redistributable": false,
-      "notes": "Только ручная загрузка. MSF notes the PDF lags the online version; PDF URL path changes with updates. Companion: Essential drugs https://medicalguidelines.msf.org/sites/default/files/pdf/guideline-339-en.pdf (same license, not hashed)."
+      "notes": "Только ручная загрузка. MSF notes the PDF lags the online version; PDF URL path changes with updates. Companion: Essential drugs https://medicalguidelines.msf.org/sites/default/files/pdf/guideline-339-en.pdf (same license, not hashed).",
+      "lang": "en",
+      "about": {
+        "ru": "MSF: руководство по диагностике и лечению.",
+        "en": "MSF diagnosis and treatment manual."
+      }
     }
   ]
 }

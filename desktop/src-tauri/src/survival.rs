@@ -2,9 +2,15 @@
 //!
 //! * Manifest `resources/survival-kit.json` (links + licenses only, never the files): models / ZIM / docs.
 //!   Levels: «Минимум» = the 4B model + essential ZIM; «Стандарт» = the 8B model + essential + Wikivoyage EN +
-//!   Wikipedia RU nopic; «Максимум» = every model (30B-A3B included) + every ZIM. Redistributable docs go into every
+//!   Wikipedia RU nopic; «Максимум» = every model (30B-A3B included) + every ZIM (nopic variants; maxi ones with
+//!   «с картинками»). Redistributable docs go into every
 //!   level; `redistributable:false` docs are «ручная загрузка» (a link to the page, never downloaded by Argus).
 //!   `fit_level` picks the biggest level that fits the free space of the kit disk.
+//! * Variants: Wikipedia RU/EN and Wikivoyage RU/EN come as two entries of one `group` — `variant` "nopic"
+//!   (text only) or "maxi" (with images). They are mutually exclusive: a level takes the nopic one, or the maxi one
+//!   when `pictures` («с картинками») is on (applies to every level); «Свой набор» keeps at most one per group.
+//! * «Свой набор» (`level: "custom"`): `custom` = ids picked by hand (any model / ZIM / redistributable doc);
+//!   status, missing bytes and the downloader follow that list. Old settings (no `custom` / `pictures`) load as before.
 //! * Downloader: one item at a time, `<file>.part` + HTTP Range (resume after pause / crash / lost link),
 //!   SHA-256 after the last byte (when the manifest has one; a `<file>.sha256` sidecar marks a verified file),
 //!   `survival-progress` events, pause/continue.
@@ -22,8 +28,9 @@ use tauri::{AppHandle, Emitter, State};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const BUILTIN_MANIFEST: &str = include_str!("../resources/survival-kit.json");
-/// «Стандарт» ZIM besides the essential ones
-const STD_ZIM: &[&str] = &["wikivoyage_en_nopic", "wikipedia_ru_nopic"];
+/// «Стандарт» ZIM besides the essential ones (ids or variant groups)
+const STD_ZIM: &[&str] = &["wikivoyage_en", "wikipedia_ru"];
+pub const CUSTOM: &str = "custom";
 /// free space kept on the disk after the kit (OS, swap, chat sessions)
 const RESERVE: u64 = 2 << 30;
 /// node app external files dir (writable by `adb shell`, readable by the app without permissions)
@@ -37,8 +44,12 @@ const GIB: f64 = (1u64 << 30) as f64;
 #[serde(rename_all = "camelCase", default)]
 pub struct SurvivalCfg {
     pub enabled: bool,
-    /// "min" | "std" | "max" | "" (= fit_level)
+    /// "min" | "std" | "max" | "custom" («Свой набор», see `custom`) | "" (= fit_level)
     pub level: String,
+    /// «Свой набор»: manifest ids picked by hand (one variant per group at most)
+    pub custom: Vec<String>,
+    /// «с картинками»: levels take the maxi variant of Wikipedia / Wikivoyage instead of nopic
+    pub pictures: bool,
     /// offline while the mode is on: no update checks, no Telegram bot, no background internet
     pub offline: bool,
     /// fewer llama threads
@@ -57,7 +68,7 @@ pub struct SurvivalCfg {
 
 impl Default for SurvivalCfg {
     fn default() -> Self {
-        Self { enabled: false, level: String::new(), offline: true, power_save: true, replicate: true,
+        Self { enabled: false, level: String::new(), custom: vec![], pictures: false, offline: true, power_save: true, replicate: true,
                custom_model: String::new(), own_dir: String::new(), kit_dir: String::new(), tour_done: false }
     }
 }
@@ -99,18 +110,25 @@ pub struct KitModel {
     pub id: String, pub name: String, pub repo: String, pub file: String, pub url: String,
     pub bytes: Option<u64>, pub sha256: Option<String>, pub license: Option<String>, pub arch: String,
     pub params: String, pub min_ram_gb: Option<f32>, pub tier: String, pub notes: Option<String>,
+    pub lang: String, pub about: HashMap<String, String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KitZim {
     pub id: String, pub name: String, pub lang: String, pub file: String, pub url: String,
     pub bytes: Option<u64>, pub sha256: Option<String>, pub license: Option<String>, pub category: String, pub essential: bool,
+    /// variant group ("wikipedia_ru"): its entries are mutually exclusive
+    pub group: Option<String>,
+    /// "nopic" | "maxi" (inside a group)
+    pub variant: Option<String>,
+    pub about: HashMap<String, String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KitDoc {
     pub id: String, pub title: String, pub url: String, pub bytes: Option<u64>, pub sha256: Option<String>,
     pub license: Option<String>, pub redistributable: bool, pub notes: Option<String>,
+    pub lang: String, pub about: HashMap<String, String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
@@ -141,6 +159,17 @@ pub struct Item {
     pub auto: bool,
     pub tier: String,
     pub essential: bool,
+    pub lang: String,
+    /// variant group ("" = none) and "nopic" | "maxi"
+    pub group: String,
+    pub variant: String,
+    /// short description: {"ru": …, "en": …}
+    pub about: HashMap<String, String>,
+}
+
+impl Item {
+    /// the slot this item fills: its variant group, or its own id
+    pub fn slot(&self) -> &str { if self.group.is_empty() { &self.id } else { &self.group } }
 }
 
 fn safe_name(s: &str) -> String {
@@ -160,26 +189,29 @@ pub fn all_items(m: &Manifest, cfg: &SurvivalCfg) -> Vec<Item> {
     for x in &m.models {
         v.push(Item { id: x.id.clone(), kind: "model", name: x.name.clone(), url: x.url.clone(), rel: format!("models/{}", safe_name(&x.file)),
                       bytes: x.bytes.unwrap_or(0), sha256: x.sha256.clone(), license: x.license.clone(), auto: !x.url.is_empty(),
-                      tier: x.tier.clone(), essential: false });
+                      tier: x.tier.clone(), essential: false, lang: x.lang.clone(), group: String::new(), variant: String::new(), about: x.about.clone() });
     }
     for x in &m.zim {
         v.push(Item { id: x.id.clone(), kind: "zim", name: x.name.clone(), url: x.url.clone(), rel: format!("zim/{}", safe_name(&x.file)),
                       bytes: x.bytes.unwrap_or(0), sha256: x.sha256.clone(), license: x.license.clone(), auto: !x.url.is_empty(),
-                      tier: String::new(), essential: x.essential });
+                      tier: String::new(), essential: x.essential, lang: x.lang.clone(), group: x.group.clone().unwrap_or_default(),
+                      variant: x.variant.clone().unwrap_or_default(), about: x.about.clone() });
     }
     for x in &m.docs {
         let mut f = url_file(&x.url);
         if !f.to_lowercase().ends_with(".pdf") { f = format!("{}.pdf", safe_name(&x.id)); }
         v.push(Item { id: x.id.clone(), kind: "doc", name: x.title.clone(), url: x.url.clone(), rel: format!("docs/{f}"),
                       bytes: x.bytes.unwrap_or(0), sha256: x.sha256.clone(), license: x.license.clone(),
-                      auto: x.redistributable && !x.url.is_empty(), tier: String::new(), essential: false });
+                      auto: x.redistributable && !x.url.is_empty(), tier: String::new(), essential: false, lang: x.lang.clone(),
+                      group: String::new(), variant: String::new(), about: x.about.clone() });
     }
     let c = cfg.custom_model.trim();
     if c.starts_with("http://") || c.starts_with("https://") {
         let f = url_file(c);
         if f.to_lowercase().ends_with(".gguf") {
             v.push(Item { id: "custom".into(), kind: "custom", name: f.clone(), url: c.into(), rel: format!("models/custom/{f}"),
-                          bytes: 0, sha256: None, license: None, auto: true, tier: "custom".into(), essential: false });
+                          bytes: 0, sha256: None, license: None, auto: true, tier: "custom".into(), essential: false,
+                          lang: String::new(), group: String::new(), variant: String::new(), about: HashMap::new() });
         }
     }
     v
@@ -187,15 +219,35 @@ pub fn all_items(m: &Manifest, cfg: &SurvivalCfg) -> Vec<Item> {
 
 pub const LEVELS: &[&str] = &["min", "std", "max"];
 
-/// Is this item part of `level`? (custom model: always)
-pub fn in_level(it: &Item, level: &str) -> bool {
+/// Is this item part of preset `level`? (custom model: always). Inside a variant group the level takes
+/// nopic, or maxi with `pictures`.
+pub fn in_level(it: &Item, level: &str, pictures: bool) -> bool {
+    if !it.variant.is_empty() && (it.variant == "maxi") != pictures { return false; }
     match it.kind {
         "doc" => it.auto,
         "custom" => true,
         "model" => match level { "min" => it.tier == "small", "std" => it.tier == "medium", _ => true },
-        "zim" => match level { "min" => it.essential, "std" => it.essential || STD_ZIM.contains(&it.id.as_str()), _ => true },
+        "zim" => match level { "min" => it.essential, "std" => it.essential || STD_ZIM.contains(&it.slot()), _ => true },
         _ => false,
     }
+}
+
+/// Is this item in the kit for `level` — a preset or «Свой набор» (`cfg.custom`)?
+pub fn selected(it: &Item, cfg: &SurvivalCfg, level: &str) -> bool {
+    if level == CUSTOM { return it.kind == "custom" || (it.auto && cfg.custom.iter().any(|c| c == &it.id)); }
+    in_level(it, level, cfg.pictures)
+}
+
+/// Drops unknown / manual-only ids and duplicates; keeps the LAST pick of each variant group.
+pub fn normalize_custom(ids: &[String], items: &[Item]) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for id in ids.iter().rev() {
+        let Some(it) = items.iter().find(|i| &i.id == id && i.auto && i.kind != "custom") else { continue };
+        if out.iter().any(|o| items.iter().any(|j| &j.id == o && j.slot() == it.slot())) { continue; }
+        out.push(id.clone());
+    }
+    out.reverse();
+    out
 }
 
 /// Biggest level whose missing bytes fit into `free` (minus a reserve); "" = not even «Минимум».
@@ -374,15 +426,16 @@ async fn fetch(app: &AppHandle, it: &Item, dir: &Path, base_done: u64) -> Result
 fn host_of(url: &str) -> String { url.split("://").nth(1).and_then(|r| r.split('/').next()).unwrap_or(url).to_string() }
 
 fn effective_level(cfg: &SurvivalCfg, items: &[Item], dir: &Path) -> String {
-    if LEVELS.contains(&cfg.level.as_str()) { return cfg.level.clone(); }
-    let miss = missing_per_level(items, dir);
+    if LEVELS.contains(&cfg.level.as_str()) || cfg.level == CUSTOM { return cfg.level.clone(); }
+    let miss = missing_per_level(items, dir, cfg);
     let f = fit_level(&miss, free_bytes(dir));
     if f.is_empty() { "min".into() } else { f }
 }
 
-fn missing_per_level(items: &[Item], dir: &Path) -> Vec<(String, u64)> {
-    LEVELS.iter().map(|l| {
-        let miss = items.iter().filter(|i| in_level(i, l)).map(|i| {
+/// missing bytes of min / std / max / custom
+fn missing_per_level(items: &[Item], dir: &Path, cfg: &SurvivalCfg) -> Vec<(String, u64)> {
+    LEVELS.iter().chain(std::iter::once(&CUSTOM)).map(|l| {
+        let miss = items.iter().filter(|i| selected(i, cfg, l)).map(|i| {
             let (s, have) = item_state(i, dir);
             if complete(s) || s == "link" { 0 } else { i.bytes.saturating_sub(have) }
         }).sum();
@@ -394,8 +447,8 @@ async fn run_download(app: AppHandle, st: Arc<AppState>, level: Option<String>) 
     let cfg = st.settings.lock().await.survival.clone();
     let dir = kit_dir(&cfg);
     let items = all_items(&manifest(), &cfg);
-    let level = level.filter(|l| LEVELS.contains(&l.as_str())).unwrap_or_else(|| effective_level(&cfg, &items, &dir));
-    let todo: Vec<Item> = items.into_iter().filter(|i| in_level(i, &level) && i.auto && !complete(item_state(i, &dir).0)).collect();
+    let level = level.filter(|l| LEVELS.contains(&l.as_str()) || l == CUSTOM).unwrap_or_else(|| effective_level(&cfg, &items, &dir));
+    let todo: Vec<Item> = items.into_iter().filter(|i| selected(i, &cfg, &level) && i.auto && !complete(item_state(i, &dir).0)).collect();
     let total: u64 = todo.iter().map(|i| i.bytes).sum();
     let mut base: u64 = todo.iter().map(|i| item_state(i, &dir).1).sum::<u64>().min(total);
     rt_set(|v| { v.running = true; v.paused = false; v.task = "download".into(); v.total = total; v.done = base; v.error = None; v.message = None; });
@@ -580,7 +633,8 @@ fn parse_df_avail(out: &str) -> Option<u64> {
     cols[n - 3].parse::<u64>().ok().map(|kb| kb * 1024)
 }
 
-/// What every phone gets: the smallest complete small-tier model + every complete essential ZIM.
+/// What every phone gets: the smallest complete small-tier model + every complete essential ZIM
+/// (one per variant group: the smaller complete one).
 fn phone_files(cfg: &SurvivalCfg) -> Vec<(PathBuf, String, u64, Option<String>)> {
     let dir = kit_dir(cfg);
     let items = all_items(&manifest(), cfg);
@@ -589,7 +643,11 @@ fn phone_files(cfg: &SurvivalCfg) -> Vec<(PathBuf, String, u64, Option<String>)>
         let p = dir.join(&m.rel);
         out.push((p.clone(), format!("{PHONE_DIR}/models/{}", url_file(&m.rel)), std::fs::metadata(&p).map(|x| x.len()).unwrap_or(m.bytes), read_sidecar(&p)));
     }
-    for z in items.iter().filter(|i| i.kind == "zim" && i.essential && complete(item_state(i, &dir).0)) {
+    let mut zims: Vec<&Item> = items.iter().filter(|i| i.kind == "zim" && i.essential && complete(item_state(i, &dir).0)).collect();
+    zims.sort_by_key(|i| i.bytes);
+    let mut slots: Vec<String> = vec![];
+    zims.retain(|i| if slots.iter().any(|s| s == i.slot()) { false } else { slots.push(i.slot().to_string()); true });
+    for z in zims {
         let p = dir.join(&z.rel);
         out.push((p.clone(), format!("{PHONE_DIR}/zim/{}", url_file(&z.rel)), std::fs::metadata(&p).map(|x| x.len()).unwrap_or(z.bytes), read_sidecar(&p)));
     }
@@ -715,25 +773,30 @@ pub async fn status(st: &AppState) -> SurvivalStatus {
     let dir = kit_dir(&cfg);
     let items = all_items(&m, &cfg);
     let free = free_bytes(&dir);
-    let miss = missing_per_level(&items, &dir);
+    let miss = missing_per_level(&items, &dir, &cfg);
     let fit = fit_level(&miss, free);
-    let level = if LEVELS.contains(&cfg.level.as_str()) { cfg.level.clone() } else if fit.is_empty() { "min".into() } else { fit.clone() };
+    let level = if LEVELS.contains(&cfg.level.as_str()) || cfg.level == CUSTOM { cfg.level.clone() } else if fit.is_empty() { "min".into() } else { fit.clone() };
     let dl = rt_get();
-    let levels = LEVELS.iter().map(|l| {
-        let bytes = items.iter().filter(|i| in_level(i, l)).map(|i| i.bytes).sum();
+    let levels = LEVELS.iter().chain(std::iter::once(&CUSTOM)).map(|l| {
+        let bytes = items.iter().filter(|i| selected(i, &cfg, l) && i.auto).map(|i| i.bytes).sum();
         let missing = miss.iter().find(|(id, _)| id == l).map(|x| x.1).unwrap_or(0);
         LevelView { id: l.to_string(), bytes, missing, fits: missing <= free.saturating_sub(RESERVE) }
     }).collect();
     let views: Vec<ItemView> = items.iter().map(|i| {
         let (s, have) = item_state(i, &dir);
         ItemView { item: i.clone(), state: s.into(), have, error: dl.errors.get(&i.id).cloned(),
-                   levels: LEVELS.iter().filter(|l| in_level(i, l)).map(|l| l.to_string()).collect() }
+                   levels: LEVELS.iter().chain(std::iter::once(&CUSTOM)).filter(|l| selected(i, &cfg, l)).map(|l| l.to_string()).collect() }
     }).collect();
     let in_lvl: Vec<&ItemView> = views.iter().filter(|v| v.levels.contains(&level) && v.item.auto).collect();
     let need_bytes = in_lvl.iter().map(|v| v.item.bytes).sum();
     let ready_bytes = in_lvl.iter().map(|v| if complete(&v.state) { v.item.bytes.max(v.have) } else { v.have }).sum();
     let small = items.iter().filter(|i| i.kind == "model" && i.tier == "small").map(|i| i.bytes).min().unwrap_or(0);
-    let phone_need_bytes = small + items.iter().filter(|i| i.kind == "zim" && i.essential).map(|i| i.bytes).sum::<u64>();
+    let mut ess: HashMap<&str, u64> = HashMap::new();
+    for i in items.iter().filter(|i| i.kind == "zim" && i.essential) {
+        let e = ess.entry(i.slot()).or_insert(i.bytes);
+        *e = (*e).min(i.bytes);
+    }
+    let phone_need_bytes = small + ess.values().sum::<u64>();
     let mut phones_v: Vec<PhoneView> = phones().lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
     phones_v.sort_by(|a, b| a.name.cmp(&b.name));
     SurvivalStatus { offline: offline(), power_save: power_save(), kit_dir: dir.display().to_string(), free_bytes: free,
@@ -748,8 +811,9 @@ pub async fn survival_status(state: State<'_, Arc<AppState>>) -> Result<Survival
 pub async fn survival_manifest() -> Result<Manifest, String> { Ok(manifest()) }
 
 #[tauri::command]
-pub async fn survival_set(state: State<'_, Arc<AppState>>, cfg: SurvivalCfg) -> Result<SurvivalStatus, String> {
-    if !cfg.level.is_empty() && !LEVELS.contains(&cfg.level.as_str()) { return Err(format!("неизвестный уровень {}", cfg.level)); }
+pub async fn survival_set(state: State<'_, Arc<AppState>>, mut cfg: SurvivalCfg) -> Result<SurvivalStatus, String> {
+    if !cfg.level.is_empty() && !LEVELS.contains(&cfg.level.as_str()) && cfg.level != CUSTOM { return Err(format!("неизвестный уровень {}", cfg.level)); }
+    cfg.custom = normalize_custom(&cfg.custom, &all_items(&manifest(), &cfg));
     let c = cfg.custom_model.trim();
     if !c.is_empty() && !c.starts_with("http://") && !c.starts_with("https://") && !Path::new(c).is_file() {
         return Err(format!("«Своя модель»: файл {c} не найден (нужен URL .gguf или путь к файлу)"));
@@ -830,24 +894,48 @@ mod tests {
     #[test]
     fn manifest_parses() {
         let m = kit();
-        assert_eq!(m.version, 1);
+        assert!(m.version >= 2);
+        // every variant group has exactly one nopic and one maxi
+        let mut g: HashMap<String, Vec<String>> = HashMap::new();
+        for z in &m.zim { if let Some(gr) = &z.group { g.entry(gr.clone()).or_default().push(z.variant.clone().unwrap_or_default()); } }
+        assert!(g.len() >= 4);
+        for (k, v) in &g { let mut v = v.clone(); v.sort(); assert_eq!(v, vec!["maxi".to_string(), "nopic".to_string()], "{k}"); }
         assert!(!m.models.is_empty() && !m.zim.is_empty() && !m.docs.is_empty());
     }
     #[test]
     fn levels() {
         let m = kit();
         let it = all_items(&m, &SurvivalCfg::default());
-        let lvl = |l: &str| it.iter().filter(|i| in_level(i, l)).map(|i| i.id.clone()).collect::<Vec<_>>();
+        let lvl = |l: &str| it.iter().filter(|i| in_level(i, l, false)).map(|i| i.id.clone()).collect::<Vec<_>>();
         let (min, std, max) = (lvl("min"), lvl("std"), lvl("max"));
         assert!(min.len() < std.len() + 1 && std.len() < max.len());
         assert!(std.iter().any(|i| i == "wikipedia_ru_nopic"));
         assert!(!min.iter().any(|i| i == "wikipedia_ru_nopic"));
         // manual-only docs are never in a level
-        assert!(it.iter().filter(|i| !i.auto).all(|i| !in_level(i, "max")));
+        assert!(it.iter().filter(|i| !i.auto).all(|i| !in_level(i, "max", false)));
+        // max = nopic by default, maxi with «с картинками»; never both
+        assert!(max.iter().any(|i| i == "wikipedia_en_nopic") && !max.iter().any(|i| i == "wikipedia_en_maxi"));
+        let maxp: Vec<String> = it.iter().filter(|i| in_level(i, "max", true)).map(|i| i.id.clone()).collect();
+        assert!(maxp.iter().any(|i| i == "wikipedia_en_maxi") && !maxp.iter().any(|i| i == "wikipedia_en_nopic"));
+        assert!(min.iter().any(|i| i == "wikivoyage_ru_nopic"));
         let miss = vec![("min".to_string(), 5u64 << 30), ("std".to_string(), 30u64 << 30), ("max".to_string(), 120u64 << 30)];
         assert_eq!(fit_level(&miss, 40 << 30), "std");
         assert_eq!(fit_level(&miss, 1 << 30), "");
         assert_eq!(fit_level(&miss, 500 << 30), "max");
+    }
+    #[test]
+    fn custom_kit() {
+        let it = all_items(&kit(), &SurvivalCfg::default());
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // later pick of a group wins, unknown / manual-only ids dropped
+        let n = normalize_custom(&ids(&["wikipedia_ru_nopic", "nope", "hesperian_wtnd", "ifixit_en", "wikipedia_ru_maxi", "ifixit_en"]), &it);
+        assert_eq!(n, ids(&["ifixit_en", "wikipedia_ru_maxi"]));
+        let cfg = SurvivalCfg { level: CUSTOM.into(), custom: n, ..Default::default() };
+        let sel: Vec<&str> = it.iter().filter(|i| selected(i, &cfg, CUSTOM)).map(|i| i.id.as_str()).collect();
+        assert_eq!(sel, vec!["wikipedia_ru_maxi", "ifixit_en"]);
+        // old settings without `custom` / `pictures`
+        let old: SurvivalCfg = serde_json::from_str(r#"{"enabled":true,"level":"std","offline":true}"#).unwrap();
+        assert!(old.custom.is_empty() && !old.pictures && old.level == "std");
     }
     #[test]
     fn names() {

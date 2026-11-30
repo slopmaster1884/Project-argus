@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import { AlertTriangle, BookOpen, Check, CloudOff, HardDrive, Smartphone, X } from "lucide-react";
 import clsx from "clsx";
 import GadsdenFlag from "./GadsdenFlag";
+import CustomKit from "./CustomKit";
 import { levelName } from "./SurvivalBadge";
-import { LEVELS, bytes, survivalDownload, useSurvival, type Level } from "../../lib/survival";
+import { LEVELS, bytes, presetIds, survivalDownload, useSurvival, type Choice } from "../../lib/survival";
 import { tr, useLang } from "../../lib/i18n";
 import { toastError } from "../../lib/errors";
 
@@ -13,21 +14,27 @@ const TOTAL = 4;
 export default function SurvivalTour() {
   const en = useLang((s) => s.lang) === "en";
   const { status, setTour, update } = useSurvival();
-  const [step, setStep] = useState(0);
+  // ?survival-step=N (mock screenshots) opens on step N
+  const [step, setStep] = useState(() => { const m = typeof location !== "undefined" ? location.search.match(/survival-step=(\d)/) : null; return m ? Math.min(TOTAL - 1, +m[1]) : 0; });
   const close = () => setTour(false);
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === "Escape") setTour(false); };
     window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k);
   }, [setTour]);
   if (!status) return null;
-  const chosen: Level = status.cfg.level || status.fit || "min";
-  const pick = (l: Level) => update({ level: l }).catch(toastError);
+  const chosen: Choice = status.cfg.level || status.fit || "min";
+  const pick = (l: Choice) => {
+    // «Свой»: start from what was picked before, or from the recommended level
+    const p = l === "custom" && !status.cfg.custom.length ? { custom: presetIds(status.items, status.fit || "min", status.cfg.pictures) } : {};
+    update({ level: l, ...p }).catch(toastError);
+  };
   const start = () => { survivalDownload(chosen).catch(toastError); close(); useSurvival.getState().setPanel(true); };
 
-  const levelDesc: Record<Level, string> = {
+  const levelDesc: Record<Choice, string> = {
     min: tr("модель 4B + основные ZIM (медицина, ремонт, после бедствий) + руководства", "4B model + essential ZIM (medicine, repair, post-disaster) + manuals"),
     std: tr("модель 8B + основные ZIM + Wikivoyage EN + Википедия RU без картинок", "8B model + essential ZIM + Wikivoyage EN + Russian Wikipedia (no pictures)"),
     max: tr("все модели вплоть до 30B-A3B + все ZIM, включая английскую Википедию", "every model up to 30B-A3B + every ZIM, English Wikipedia included"),
+    custom: tr("выберите сами: каждая модель, библиотека и документ, вики с картинками или без", "pick yourself: every model, library and document, wikis with or without images"),
   };
 
   return (
@@ -62,7 +69,7 @@ export default function SurvivalTour() {
               <p className="mt-1 flex items-center gap-1.5 text-xs"><HardDrive size={12} /> {tr("Свободно на ПК:", "Free on this PC:")} <b className="font-mono text-pl-text">{bytes(status.freeBytes, en)}</b>
                 <span className="text-pl-dim">· {tr("подходит:", "fits:")} {levelName(status.fit)}</span></p>
               <div className="mt-3 grid gap-2">
-                {LEVELS.map((l) => {
+                {([...LEVELS, "custom"] as Choice[]).map((l) => {
                   const lv = status.levels.find((x) => x.id === l);
                   return (
                     <button key={l} onClick={() => pick(l)}
@@ -73,12 +80,18 @@ export default function SurvivalTour() {
                           {status.fit === l && <span className="tag border border-pl-green/50 text-pl-green">{tr("рекомендуем", "recommended")}</span>}
                           <span className="ml-auto font-mono text-xs text-pl-mute">{bytes(lv?.bytes ?? 0, en)}</span></span>
                         <span className="block text-xs leading-5 text-pl-dim">{levelDesc[l]}</span>
-                        {!lv?.fits && <span className="block text-2xs text-pl-orange">{tr("не влезет на диск ПК", "won't fit on this PC")}</span>}
+                        {lv && !lv.fits && <span className="block text-2xs text-pl-orange">{tr("не влезет на диск ПК", "won't fit on this PC")}</span>}
                       </span>
                     </button>
                   );
                 })}
               </div>
+              <label className="mt-2 flex cursor-pointer items-center gap-2 text-xs text-pl-mute">
+                <input type="checkbox" className="accent-[rgb(var(--pl-blue2))]" checked={status.cfg.pictures} onChange={(e) => update({ pictures: e.target.checked }).catch(toastError)} />
+                {tr("Википедия и Wikivoyage с картинками (в разы больше)", "Wikipedia and Wikivoyage with images (several times bigger)")}
+              </label>
+              {chosen === "custom" && <CustomKit className="mt-3" picturesToggle={false} />}
+              {chosen !== "custom" && (
               <div className="mt-3 rounded-lg border border-pl-line/60 bg-pl-bg2/60 p-3 text-xs">
                 <div className="flex items-center gap-1.5 text-pl-text"><Smartphone size={12} /> {tr("Телефоны", "Phones")}: {tr("маленькая модель + основные ZIM", "small model + essential ZIM")} · <span className="font-mono">{bytes(status.phoneNeedBytes, en)}</span></div>
                 {status.phones.length === 0 && <div className="mt-1 text-pl-dim">{tr("Сейчас телефонов не видно — копия ляжет, когда подключите по USB.", "No phones right now — the copy goes over when you plug one in by USB.")}</div>}
@@ -94,6 +107,7 @@ export default function SurvivalTour() {
                   );
                 })}
               </div>
+              )}
             </>
           )}
 
