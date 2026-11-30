@@ -186,6 +186,7 @@ class RpcService : Service() {
             if (wantWifi == wifi && wantSecure == secure && wantPort == port && !(forced > 0 && forced != threads)) {
                 addLog("already running (${if (wifi) "Wi-Fi" else "USB"} $host:$port, pid alive=${proc?.isAlive == true}) → reuse")
                 if (wifi) startWifiExtras()
+                Files.node(applicationContext, true)
                 return START_STICKY
             }
             addLog("reconfigure: ${if (wantWifi) "Wi-Fi 0.0.0.0" else "USB 127.0.0.1"}:$wantPort${if (wantSecure) " (secured)" else ""} t=$wantThreads → restarting rpc-server")
@@ -209,6 +210,12 @@ class RpcService : Service() {
         writer.println(Helper.dumpLine())
         writer.println("argus-status " + statusJson())   // 0.3.3: one-line JSON (telemetry + roles), see docs/ROLES.md
         writer.println("argus-rpc state=$state mode=${if (wifi) "wifi" else "usb"} secure=$secure port=$port threads=$threads variant=$variant clients=$clients restarts=$restarts")
+        // «Папки для Argus»: a USB PC (adb shell = DUMP permission, other apps cannot call this) reads the node token
+        // for the read-only file server's Bearer auth (Files.kt, docs/SECURITY.md). Printed only when asked for.
+        if (args?.contains("files-token") == true) {
+            val t = AuthGateway.loadToken(applicationContext).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            writer.println("argus-files-token $t")
+        }
         writer.println("argus-bench gbps=${Bench.cached(this)?.let { "%.2f".format(Locale.US, it) } ?: "-"} threads=${Bench.threads} running=${Bench.running}")
         writer.flush()
     }
@@ -233,6 +240,7 @@ class RpcService : Service() {
         addLog("cpu tiers: $coreTiers → threads=$threads" + if (forced) " (forced)" else " (big cores)")
         if (w) startWifiExtras() else stopWifiExtras()
         if (secure) AuthGateway.start(applicationContext, port, INTERNAL_PORT) else AuthGateway.stop()
+        Files.node(applicationContext, true)      // «Папки для Argus»: :50064 follows the mode (127.0.0.1 / 0.0.0.0)
         startForegroundCompat(w)
     }
 
@@ -422,6 +430,7 @@ class RpcService : Service() {
         state = State.OFF
         stopWifiExtras()
         AuthGateway.stop()
+        Files.node(applicationContext, false)
         Helper.stop("node stopped"); Voice.stop("node stopped"); Library.stop("node stopped"); Embeddings.stop("node stopped")   // assignments stay persisted
         wakeLock?.takeIf { it.isHeld }?.release()
         addLog("node stopped")

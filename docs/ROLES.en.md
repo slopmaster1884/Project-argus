@@ -23,6 +23,7 @@ With “Roles” every device does its own job at the same time, and Argus on th
 | Search | embeddings for file search (RAG, “Knowledge” tab) | llama-server --embedding | 50060 (PC 50160+) — ✅ 0.4 (Argus Node 0.4) |
 | Voice | speech recognition | whisper.cpp server | 50061 — ✅ 0.3.3 |
 | Library | offline Wikipedia | kiwix-serve | 50063 — ✅ 0.3.3 |
+| Folders for Argus | files from folders picked on the phone, for «Search» (read-only, Bearer token) — turned on on the phone, not assigned by the PC | HTTP inside the node app (`Files.kt`) | 50064 (PC 50164+) — 🧪 not tested on a device |
 | Free | nothing, stays cool | — | — — ✅ 0.3.2 |
 
 ## How it works

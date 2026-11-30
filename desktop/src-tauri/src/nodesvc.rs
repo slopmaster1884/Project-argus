@@ -17,6 +17,8 @@ use std::{collections::HashMap, sync::{Arc, Mutex, OnceLock}, time::Duration};
 pub const EMBED_PORT: u16 = 50060;
 pub const WHISPER_PORT: u16 = 50061;
 pub const KIWIX_PORT: u16 = 50063;
+/// «Папки для Argus» (Argus Node Files.kt): read-only file server, Bearer node token; PC port 50164 for USB slot 0
+pub const FILES_PORT: u16 = 50064;
 const NODE_PKG: &str = crate::cluster::NODE_PKG;
 const MAX_SLOTS: u16 = 20;
 
@@ -25,6 +27,7 @@ const SERVICES: &[(&str, &str, u16)] = &[
     ("embeddings", "embeddings", EMBED_PORT),
     ("voice", "whisper", WHISPER_PORT),
     ("library", "kiwix", KIWIX_PORT),
+    ("files", "files", FILES_PORT),
 ];
 
 #[derive(Serialize, Clone, Debug)]
@@ -70,6 +73,30 @@ pub fn ready_bases(service: &str) -> Vec<String> {
     let mut v: Vec<&NodeService> = m.values().filter(|s| s.service == service && s.state == "ready").collect();
     v.sort_by_key(|s| (s.transport == "wifi", s.pc_port, s.device.clone()));
     v.into_iter().map(|s| s.base.clone()).collect()
+}
+
+/// Ready services of one kind with their device and transport (for «Файлы телефонов», which needs a per-node token).
+pub fn ready_services(service: &str) -> Vec<NodeService> {
+    let m = services().lock().unwrap_or_else(|e| e.into_inner());
+    let mut v: Vec<NodeService> = m.values().filter(|s| s.service == service && s.state == "ready").cloned().collect();
+    v.sort_by_key(|s| (s.transport == "wifi", s.pc_port, s.device.clone()));
+    v
+}
+
+/// Node token for the file server's `Authorization: Bearer`: Wi-Fi nodes — the PIN-pairing token kept in settings
+/// (rpc_tokens); USB phones (adb-authorized) — read from `dumpsys … files-token` (RpcService.dump, DUMP permission).
+pub async fn files_token(st: &Arc<AppState>, svc: &NodeService) -> Option<String> {
+    if let Some(t) = st.settings.lock().await.rpc_token(&svc.device) { return Some(crate::rpcauth::hex(&t)); }
+    if svc.transport == "wifi" { return None; }
+    let out = st.adb.shell(&svc.device, &format!("dumpsys activity service {NODE_PKG}/.RpcService files-token")).await.ok()?;
+    parse_files_token(&out)
+}
+
+/// `argus-files-token <64 hex>` line of the node's dump
+pub fn parse_files_token(out: &str) -> Option<String> {
+    let line = out.lines().map(str::trim).find(|l| l.starts_with("argus-files-token "))?;
+    let t = line.trim_start_matches("argus-files-token").trim();
+    crate::rpcauth::token_from_hex(t).map(|_| t.to_ascii_lowercase())
 }
 
 /// Base URL of a whisper server on any phone (USB or Wi-Fi), a ready one if there is one.
@@ -118,6 +145,7 @@ async fn tick_lan(st: &Arc<AppState>) -> Vec<String> {
             let r = roles.and_then(|r| r.get(role)).filter(|v| v.is_object());
             let reported = r.and_then(|v| v["state"].as_str()).map(str::to_string);
             let port = r.and_then(|v| v["port"].as_u64()).and_then(|p| u16::try_from(p).ok()).unwrap_or(def_port);
+            // "files" is never assigned by the PC: it is there when the phone reports it
             let wanted = match role { "voice" => want_voice, "library" => want_library, "embeddings" => want_search, _ => false };
             let active = reported.as_deref().map(|s| !inactive(s)).unwrap_or(false);
             // no beacon roles (older node / beacon lost): probe only what the user turned on here
@@ -231,5 +259,9 @@ mod tests {
         assert_eq!(pc_port("A", 50062), 50162);
         assert_eq!(pc_port("B", 50061), 50171);
         assert_eq!(pc_port("A", 50063), 50163);
+        assert_eq!(pc_port("A", FILES_PORT), 50164);
+        let t = "ab".repeat(32);
+        assert_eq!(parse_files_token(&format!("argus-helper state=idle\nargus-files-token {t}\n")), Some(t));
+        assert_eq!(parse_files_token("argus-files-token zz"), None);
     }
 }

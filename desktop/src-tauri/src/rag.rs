@@ -4,6 +4,10 @@
 //! nomic-embed-text-v1.5 (the same Q8_0 file the «Поиск» role sends to nodes, when it is already on the PC, so node and PC
 //! vectors are interchangeable). 0.4: a node that stops answering mid-index / mid-search is skipped and the work
 //! continues on the next node or the PC.
+//! «Файлы телефонов» (opt-in, `phones`): folders the user picked in Argus Node («Папки для Argus», Files.kt) are read
+//! through the node's read-only file server (nodesvc "files", phone port 50064, `Authorization: Bearer <node token>`):
+//! GET /files/roots, /files/list (walked recursively), /files/get; txt/md/docx/pdf/html go into the same index under
+//! keys `phone://<device>/<folder>/<path>`. A phone that is not connected keeps its already indexed files.
 //! Index: argus-rag.json next to the settings (vectors as base64 little-endian f32, file mtimes to skip
 //! unchanged files, the model name — search is refused when the current service runs another model).
 use crate::state::AppState;
@@ -30,6 +34,8 @@ struct Index {
     folder: String,
     model: String,
     #[serde(default)] custom_url: String,
+    /// «Файлы телефонов»: also index the folders shared by Argus Node phones
+    #[serde(default)] phones: bool,
     files: HashMap<String, FileEntry>,
 }
 
@@ -41,6 +47,9 @@ pub struct RagStatus {
     pub chunks: usize,
     pub model: String,
     pub custom_url: String,
+    pub phones: bool,
+    /// indexed files that came from phones
+    pub phone_files: usize,
     pub indexing: bool,
     pub done: usize,
     pub total: usize,
@@ -220,6 +229,8 @@ async fn status_now() -> RagStatus {
         s.folder = idx.folder.clone();
         s.model = idx.model.clone();
         s.custom_url = idx.custom_url.clone();
+        s.phones = idx.phones;
+        s.phone_files = idx.files.iter().filter(|(k, f)| k.starts_with(PHONE_KEY) && !f.chunks.is_empty()).count();
         s.files = idx.files.values().filter(|f| !f.chunks.is_empty()).count();
         s.chunks = idx.files.values().map(|f| f.chunks.len()).sum();
     }
@@ -234,10 +245,13 @@ pub async fn rag_status(state: State<'_, Arc<AppState>>) -> Result<RagStatus, St
 
 /// Starts indexing in the background; progress comes as `rag-progress` events.
 #[tauri::command]
-pub async fn rag_index(app: AppHandle, state: State<'_, Arc<AppState>>, folder: String, url: Option<String>) -> Result<RagStatus, String> {
+pub async fn rag_index(app: AppHandle, state: State<'_, Arc<AppState>>, folder: String, url: Option<String>, phones: Option<bool>) -> Result<RagStatus, String> {
     load(&state).await;
     let folder = folder.trim().to_string();
-    if !Path::new(&folder).is_dir() { return Err("Папка не найдена".into()); }
+    // absent = keep the saved choice (older UI)
+    let phones = match phones { Some(p) => p, None => rag().index.lock().await.as_ref().map(|i| i.phones).unwrap_or(false) };
+    if folder.is_empty() && !phones { return Err("Укажите папку или включите «Файлы телефонов»".into()); }
+    if !folder.is_empty() && !Path::new(&folder).is_dir() { return Err("Папка не найдена".into()); }
     {
         let mut s = rag().status.lock().await;
         if s.indexing { return Err("Индексация уже идёт".into()); }
@@ -246,7 +260,7 @@ pub async fn rag_index(app: AppHandle, state: State<'_, Arc<AppState>>, folder: 
     let st = state.inner().clone();
     let app2 = app.clone();
     tauri::async_runtime::spawn(async move {
-        let res = run_index(&app2, &st, folder, url.unwrap_or_default()).await;
+        let res = run_index(&app2, &st, folder, url.unwrap_or_default(), phones).await;
         if let Some(idx) = rag().index.lock().await.as_ref() { save(&st, idx); }
         {
             let mut g = rag().status.lock().await;
@@ -270,38 +284,82 @@ async fn failover(st: &AppState, app: Option<&AppHandle>, url: &str, base: &str,
     Ok(b)
 }
 
-async fn run_index(app: &AppHandle, st: &AppState, folder: String, url: String) -> Result<String, String> {
+/// One file to index: on this PC or on a phone (read over its file server).
+enum Item { Local(PathBuf), Phone(PhoneFile) }
+
+#[derive(Clone)]
+struct PhoneFile { key: String, base: String, token: String, root: String, path: String, mtime: u64, size: u64 }
+
+impl Item {
+    fn key(&self) -> String { match self { Item::Local(p) => p.to_string_lossy().to_string(), Item::Phone(f) => f.key.clone() } }
+    fn name(&self) -> String {
+        match self {
+            Item::Local(p) => p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+            Item::Phone(f) => format!("📱 {}", f.path.rsplit('/').next().unwrap_or(&f.path)),
+        }
+    }
+}
+
+async fn run_index(app: &AppHandle, st: &Arc<AppState>, folder: String, url: String, phones: bool) -> Result<String, String> {
     let mut failed: Vec<String> = Vec::new();
     let (mut base, model) = service(st, Some(app), &url, &failed).await?;
     let client = reqwest::Client::new();
-    let files = crate::textx::list_files(Path::new(&folder), true);
-    if files.is_empty() { return Err("В папке нет файлов .txt, .md, .docx или .pdf".into()); }
-    // a different folder or model ⇒ start over
+    let mut items: Vec<Item> = if folder.is_empty() { vec![] }
+        else { crate::textx::list_files(Path::new(&folder), true).into_iter().map(Item::Local).collect() };
+    let mut errors = Vec::new();
+    // phones whose listing worked: only their files are re-synced; an absent phone keeps its indexed files
+    let mut listed_devices: Vec<String> = Vec::new();
+    if phones {
+        set_msg(app, "Смотрю папки на телефонах…").await;
+        let (files, listed, errs) = phone_files(st).await;
+        items.extend(files.into_iter().map(Item::Phone));
+        listed_devices = listed; errors.extend(errs);
+    }
+    let have_phone_index = rag().index.lock().await.as_ref().map(|i| i.files.keys().any(|k| k.starts_with(PHONE_KEY))).unwrap_or(false);
+    if items.is_empty() && !(phones && have_phone_index) {
+        return Err(if phones && folder.is_empty() {
+            if errors.is_empty() { "На телефонах нет файлов .txt, .md, .docx, .pdf или .html (Argus Node → «Папки для Argus»)".into() } else { errors.join("; ") }
+        } else { "В папке нет файлов .txt, .md, .docx или .pdf".into() });
+    }
+    // a different folder or model ⇒ start over (phone files stay when only the PC folder changed)
     {
         let mut g = rag().index.lock().await;
         let idx = g.get_or_insert_with(Index::default);
-        if idx.folder != folder || idx.model != model {
-            *idx = Index { folder: folder.clone(), model: model.clone(), custom_url: url.trim().to_string(), files: HashMap::new() };
+        if idx.model != model {
+            *idx = Index { folder: folder.clone(), model: model.clone(), custom_url: url.trim().to_string(), phones, files: HashMap::new() };
+        } else if idx.folder != folder {
+            idx.files.retain(|k, _| k.starts_with(PHONE_KEY));
+            idx.folder = folder.clone();
         }
         idx.custom_url = url.trim().to_string();
-        let keep: std::collections::HashSet<String> = files.iter().map(|f| f.to_string_lossy().to_string()).collect();
-        idx.files.retain(|k, _| keep.contains(k));
+        idx.phones = phones;
+        let keep: std::collections::HashSet<String> = items.iter().map(|f| f.key()).collect();
+        idx.files.retain(|k, _| {
+            if !k.starts_with(PHONE_KEY) { return keep.contains(k); }
+            if !phones { return false; }
+            let dev = k[PHONE_KEY.len()..].split('/').next().unwrap_or("");
+            !listed_devices.iter().any(|d| d == dev) || keep.contains(k)
+        });
     }
-    let total = files.len();
-    let mut errors = Vec::new();
+    let total = items.len();
     let mut fresh = 0;
-    for (i, f) in files.iter().enumerate() {
-        let key = f.to_string_lossy().to_string();
-        let mt = mtime(f);
+    for (i, item) in items.iter().enumerate() {
+        let key = item.key();
+        let mt = match item { Item::Local(f) => mtime(f), Item::Phone(f) => f.mtime };
         {
             let mut s = rag().status.lock().await;
-            s.done = i; s.total = total; s.current = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            s.done = i; s.total = total; s.current = item.name();
             s.message = format!("Индексирую {} из {total}", i + 1);
         }
         let _ = app.emit("rag-progress", status_now().await);
         if rag().index.lock().await.as_ref().and_then(|x| x.files.get(&key)).map(|e| e.mtime == mt).unwrap_or(false) { continue; }
-        let entry = match crate::textx::extract(f) {
-            Err(e) => { errors.push(format!("{}: {e}", f.display())); FileEntry { mtime: mt, chunks: vec![], error: Some(e) } }
+        let text = match item {
+            Item::Local(f) => crate::textx::extract(f),
+            Item::Phone(f) => phone_text(&client, f).await,
+        };
+        let shown = match item { Item::Local(f) => f.display().to_string(), Item::Phone(f) => f.key.clone() };
+        let entry = match text {
+            Err(e) => { errors.push(format!("{shown}: {e}")); FileEntry { mtime: mt, chunks: vec![], error: Some(e) } }
             Ok(text) => {
                 let pieces = crate::textx::chunk(&text, CHUNK, OVERLAP);
                 let mut chunks = Vec::new();
@@ -328,6 +386,103 @@ async fn run_index(app: &AppHandle, st: &AppState, folder: String, url: String) 
     rag().status.lock().await.done = total;
     Ok(if errors.is_empty() { format!("Готово: {total} файл(ов), новых или изменённых {fresh}") }
        else { format!("Готово: {total} файл(ов), не прочитано {}", errors.len()) })
+}
+
+// ---------- «Файлы телефонов» ----------
+
+const PHONE_KEY: &str = "phone://";
+const PHONE_MAX_FILES: usize = 5000;
+const PHONE_MAX_BYTES: u64 = 64 << 20;
+const PHONE_MAX_DEPTH: usize = 12;
+
+fn phone_client() -> reqwest::Client {
+    reqwest::Client::builder().no_proxy().connect_timeout(Duration::from_secs(3)).build().unwrap_or_default()
+}
+
+fn qenc(s: &str) -> String {
+    s.bytes().map(|b| match b {
+        b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+        _ => format!("%{b:02X}"),
+    }).collect()
+}
+
+async fn phone_json(c: &reqwest::Client, base: &str, token: &str, path_q: &str) -> Result<serde_json::Value, String> {
+    let r = c.get(format!("{base}{path_q}")).bearer_auth(token).timeout(Duration::from_secs(30)).send().await
+        .map_err(|e| format!("телефон не отвечает: {e}"))?;
+    match r.status().as_u16() {
+        200 => r.json().await.map_err(|e| format!("непонятный ответ телефона: {e}")),
+        401 => Err("телефон не принял ключ — сопрягите его по PIN заново".into()),
+        403 => Err("на телефоне отозван доступ к папке — добавьте её снова в «Папки для Argus»".into()),
+        c => Err(format!("телефон ответил HTTP {c}")),
+    }
+}
+
+fn supported_phone(name: &str) -> bool {
+    let low = name.to_lowercase();
+    low.rsplit_once('.').map(|(_, e)| crate::textx::PHONE_EXTS.contains(&e)).unwrap_or(false)
+}
+
+/// All supported files on all ready phones. Returns (files, devices listed fully, errors).
+async fn phone_files(st: &Arc<AppState>) -> (Vec<PhoneFile>, Vec<String>, Vec<String>) {
+    let c = phone_client();
+    let mut out = Vec::new(); let mut listed = Vec::new(); let mut errors = Vec::new();
+    let svcs = crate::nodesvc::ready_services("files");
+    let mut seen_dev = std::collections::HashSet::new();
+    for svc in svcs {
+        if !seen_dev.insert(svc.device.clone()) { continue; }   // USB + Wi-Fi of the same phone: first (USB) wins
+        let Some(token) = crate::nodesvc::files_token(st, &svc).await else {
+            errors.push(format!("{}: нет ключа ноды — добавьте телефон по PIN (защищённый режим) или подключите по USB", svc.device));
+            continue;
+        };
+        let roots = match phone_json(&c, &svc.base, &token, "/files/roots").await {
+            Ok(v) => v, Err(e) => { errors.push(format!("{}: {e}", svc.device)); continue; }
+        };
+        let mut complete = true;
+        for r in roots["roots"].as_array().cloned().unwrap_or_default() {
+            let (Some(id), name) = (r["id"].as_str(), r["name"].as_str().unwrap_or("папка")) else { continue };
+            if r["ok"].as_bool() == Some(false) { errors.push(format!("{}/{name}: на телефоне отозван доступ к папке", svc.device)); complete = false; continue; }
+            // iterative walk: (relative path, depth)
+            let mut stack: Vec<(String, usize)> = vec![(String::new(), 0)];
+            while let Some((dir, depth)) = stack.pop() {
+                if out.len() >= PHONE_MAX_FILES { complete = false; break; }
+                let q = format!("/files/list?root={}&path={}", qenc(id), qenc(&dir));
+                let v = match phone_json(&c, &svc.base, &token, &q).await {
+                    Ok(v) => v, Err(e) => { errors.push(format!("{}/{name}/{dir}: {e}", svc.device)); complete = false; continue; }
+                };
+                for e in v["entries"].as_array().cloned().unwrap_or_default() {
+                    let Some(n) = e["name"].as_str() else { continue };
+                    if n.starts_with('.') || n.contains('/') { continue; }
+                    let rel = if dir.is_empty() { n.to_string() } else { format!("{dir}/{n}") };
+                    if e["dir"].as_bool().unwrap_or(false) {
+                        if depth < PHONE_MAX_DEPTH { stack.push((rel, depth + 1)); }
+                        continue;
+                    }
+                    if !supported_phone(n) { continue; }
+                    let size = e["size"].as_i64().unwrap_or(-1);
+                    if size > PHONE_MAX_BYTES as i64 { errors.push(format!("{}/{name}/{rel}: больше {} МБ — пропущен", svc.device, PHONE_MAX_BYTES >> 20)); continue; }
+                    out.push(PhoneFile {
+                        key: format!("{PHONE_KEY}{}/{name}/{rel}", svc.device), base: svc.base.clone(), token: token.clone(),
+                        root: id.to_string(), path: rel, mtime: e["mtime"].as_u64().unwrap_or(0), size: size.max(0) as u64,
+                    });
+                }
+            }
+        }
+        if complete { listed.push(svc.device.clone()); }
+    }
+    out.sort_by(|a, b| a.key.cmp(&b.key));
+    (out, listed, errors)
+}
+
+async fn phone_text(_c: &reqwest::Client, f: &PhoneFile) -> Result<String, String> {
+    let c = phone_client();
+    let url = format!("{}/files/get?root={}&path={}", f.base, qenc(&f.root), qenc(&f.path));
+    let secs = 60 + f.size / (1 << 20) * 5;
+    let r = c.get(url).bearer_auth(&f.token).timeout(Duration::from_secs(secs)).send().await.map_err(|e| format!("телефон не отвечает: {e}"))?;
+    if !r.status().is_success() { return Err(format!("телефон ответил HTTP {}", r.status().as_u16())); }
+    let bytes = r.bytes().await.map_err(|e| format!("загрузка с телефона оборвалась: {e}"))?;
+    if bytes.len() as u64 > PHONE_MAX_BYTES { return Err("файл слишком большой".into()); }
+    let ext = f.path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    crate::textx::extract_bytes(&ext, &bytes)
 }
 
 #[tauri::command]
@@ -383,6 +538,9 @@ mod tests {
     use super::*;
     #[test]
     fn b64_roundtrip() {
+        assert!(supported_phone("Notes.MD") && supported_phone("a.b.pdf") && supported_phone("x.html"));
+        assert!(!supported_phone("photo.jpg") && !supported_phone("README"));
+        assert_eq!(qenc("Docs/Мой файл.txt"), "Docs%2F%D0%9C%D0%BE%D0%B9%20%D1%84%D0%B0%D0%B9%D0%BB.txt");
         for n in [1usize, 2, 3, 7, 768] {
             let v: Vec<f32> = (0..n).map(|i| i as f32 * 0.5 - 3.0).collect();
             assert_eq!(dec(&enc(&v)), v);

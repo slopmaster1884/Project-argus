@@ -32,11 +32,21 @@ pub fn list_files(dir: &Path, deep: bool) -> Vec<std::path::PathBuf> {
 
 pub fn extract(p: &Path) -> Result<String, String> {
     let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if !EXTS.contains(&ext.as_str()) { return Err(format!("формат .{ext} не поддерживается")); }
     let bytes = std::fs::read(p).map_err(|e| format!("не удалось прочитать {}: {e}", p.display()))?;
-    let text = match ext.as_str() {
-        "txt" | "md" | "markdown" => String::from_utf8_lossy(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes)).to_string(),
-        "docx" => docx(&bytes)?,
-        "pdf" => pdf(&bytes)?,
+    extract_bytes(&ext, &bytes)
+}
+
+/// Extensions «Файлы телефонов» (rag.rs) takes from a phone: [EXTS] plus HTML pages.
+pub const PHONE_EXTS: &[&str] = &["txt", "md", "markdown", "docx", "pdf", "html", "htm"];
+
+/// Text of a file already in memory, by its lowercase extension (phone files come over HTTP, not from disk).
+pub fn extract_bytes(ext: &str, bytes: &[u8]) -> Result<String, String> {
+    let text = match ext {
+        "txt" | "md" | "markdown" => String::from_utf8_lossy(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)).to_string(),
+        "html" | "htm" => strip_html(&String::from_utf8_lossy(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes))),
+        "docx" => docx(bytes)?,
+        "pdf" => pdf(bytes)?,
         _ => return Err(format!("формат .{ext} не поддерживается")),
     };
     Ok(text.replace("\r\n", "\n"))
