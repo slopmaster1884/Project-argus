@@ -95,6 +95,19 @@ pub async fn supervise(st: Arc<AppState>) {
                 send(&cur_token, chat, "Новый диалог. Спрашивайте.").await;
                 continue;
             }
+            if let Some(q) = text.strip_prefix("/lib") {
+                // /lib <запрос>: search the offline library, cards as text
+                let q = q.trim_start_matches(|c: char| c != ' ' && c != '\n').trim();
+                let reply = if q.is_empty() { "Напишите: /lib запрос — например, /lib очистка воды".to_string() } else {
+                    match crate::kiwix::search_all(&st, q, None, 6).await {
+                        Ok(h) if !h.is_empty() => crate::kiwix::cards_text(&h),
+                        Ok(_) => "В библиотеке ничего не нашлось.".into(),
+                        Err(e) => format!("Библиотека: {e}"),
+                    }
+                };
+                send(&cur_token, chat, &reply).await;
+                continue;
+            }
             let h = histories.entry(chat).or_default();
             h.push(json!({ "role": "user", "content": text }));
             if h.len() > HISTORY { let cut = h.len() - HISTORY; h.drain(..cut); }
@@ -109,8 +122,15 @@ pub async fn supervise(st: Arc<AppState>) {
 }
 
 async fn ask(st: &AppState, messages: Vec<Value>, prompt: &str) -> anyhow::Result<String> {
-    let t = crate::features::route(st, prompt, false).await;
-    let mut body = json!({ "model": t.model, "messages": crate::features::prepare_messages(&t.base, &Value::Array(messages)).await, "stream": false });
+    let t = crate::features::route(st, prompt, crate::commander::remote_on(st)).await;
+    // «Командир» in chats (commander.settings.remote): its prompt + library articles, cards appended as text
+    let mut messages = Value::Array(messages);
+    let mut cards = String::new();
+    if crate::commander::remote_on(st) {
+        let hits = crate::commander::prepare_remote(st, &mut messages, prompt).await;
+        if !hits.is_empty() { cards = format!("\n\n{}", crate::kiwix::cards_text(&hits)); }
+    }
+    let mut body = json!({ "model": t.model, "messages": crate::features::prepare_messages(&t.base, &messages).await, "stream": false });
     if t.kind == "helper" { body["chat_template_kwargs"] = json!({ "enable_thinking": false }); }
     let r = http().post(format!("{}/v1/chat/completions", t.base)).json(&body).timeout(Duration::from_secs(1800)).send().await
         .map_err(|e| anyhow::anyhow!(if t.kind == "main" { format!("модель не запущена в Argus ({e})") } else { format!("помощник недоступен ({e})") }))?;
@@ -118,7 +138,7 @@ async fn ask(st: &AppState, messages: Vec<Value>, prompt: &str) -> anyhow::Resul
     let v: Value = r.json().await?;
     if !code.is_success() { anyhow::bail!("HTTP {code}: {}", v["error"]["message"].as_str().unwrap_or("")); }
     let content = v["choices"][0]["message"]["content"].as_str().unwrap_or("").to_string();
-    Ok(crate::helper::strip_think(&content))
+    Ok(crate::helper::strip_think(&content) + &cards)
 }
 
 #[cfg(test)]

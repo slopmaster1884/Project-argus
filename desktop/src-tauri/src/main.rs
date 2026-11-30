@@ -15,6 +15,7 @@ mod queue;
 mod textx;
 mod rag;
 mod kiwix;
+mod commander;
 mod state;
 mod updater;
 mod features;
@@ -74,6 +75,19 @@ fn main() {
             kiwix::kiwix_books,
             kiwix::kiwix_search,
             kiwix::kiwix_read,
+            kiwix::library_overview,
+            kiwix::library_search,
+            kiwix::library_suggest,
+            kiwix::library_read,
+            kiwix::library_context,
+            kiwix::library_proxy,
+            kiwix::library_current,
+            commander::commander_get,
+            commander::commander_save_row,
+            commander::commander_delete_row,
+            commander::commander_set_settings,
+            commander::commander_facts,
+            commander::commander_summary,
             cluster::get_snapshot,
             cluster::rescan,
             cluster::reconnect_node,
