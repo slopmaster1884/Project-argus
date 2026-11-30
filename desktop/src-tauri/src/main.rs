@@ -28,6 +28,7 @@ mod roles_extra;
 mod tether;
 mod rpcauth;
 mod route;
+mod survival;
 
 use std::sync::Arc;
 use tauri::Manager;
@@ -49,6 +50,8 @@ fn main() {
                 .unwrap_or_else(|| default_node_version().to_string());
             let config = app.path().app_config_dir().ok().map(|d| d.join("argus-settings.json"));
             log::info!("adb: {} · llama-server: {}", adb_bin.display(), llama_bin.display());
+            // «Режим выживания»: offline / power-save flags must hold before the first update check or Telegram poll
+            survival::init(res.clone(), &settings::Settings::load(&config).survival);
 
             let state = Arc::new(state::AppState::new(adb::Adb::new(adb_bin), apk, node_version, llama_bin, config));
             app.manage(state.clone());
@@ -57,6 +60,7 @@ fn main() {
             updater::start_node_server(state.clone());             // node.apk for Wi-Fi nodes on :50055
             tauri::async_runtime::spawn(nodesvc::run(state.clone()));   // embeddings/whisper/kiwix forwards on USB phones
             tauri::async_runtime::spawn(roles_extra::run(state.clone())); // «Голос» / «Библиотека» assignments (0.3.3 nodes)
+            tauri::async_runtime::spawn(survival::run(state.clone()));  // phone copies of the survival kit
             queue::init(app.handle().clone(), state.clone());     // «Ночная очередь»
             tauri::async_runtime::spawn(cluster::start(app.handle().clone(), state));
             Ok(())
@@ -147,6 +151,14 @@ fn main() {
             roles_extra::set_node_voice,
             roles_extra::set_node_library,
             roles_extra::set_node_search,
+            survival::survival_status,
+            survival::survival_manifest,
+            survival::survival_set,
+            survival::survival_download,
+            survival::survival_pause,
+            survival::survival_export,
+            survival::survival_import,
+            survival::survival_pick_folder,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

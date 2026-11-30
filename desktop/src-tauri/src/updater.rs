@@ -208,7 +208,8 @@ pub fn start(app: AppHandle, st: Arc<AppState>) {
     tauri::async_runtime::spawn(async move {
         sleep(Duration::from_secs(5)).await;
         loop {
-            if st.settings.lock().await.check_updates {
+            // «Режим выживания» (offline): no automatic checks at all
+            if st.settings.lock().await.check_updates && !crate::survival::offline() {
                 let s = check(&st).await;
                 if s.available && !s.skipped { let _ = app.emit("update-available", &s); }
             }
@@ -440,6 +441,7 @@ pub async fn update_status(state: State<'_, Arc<AppState>>) -> Result<UpdateStat
 /// «Проверить обновления» (works even when automatic checks are off).
 #[tauri::command]
 pub async fn check_updates(state: State<'_, Arc<AppState>>) -> Result<UpdateStatus, String> {
+    if crate::survival::offline() { return Err("Режим выживания: внешняя сеть выключена — проверка обновлений недоступна".into()); }
     Ok(check(&state).await)
 }
 

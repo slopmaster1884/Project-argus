@@ -440,7 +440,8 @@ pub fn build_args(args: &StartModelArgs, snap: &crate::state::ClusterSnapshot) -
     }
     // else CPU-only host: leave -ngl unset so llama.cpp --fit spreads layers over RPC nodes + host RAM
 
-    if let Some(t) = full.threads { push(&["-t", &t.to_string()]); }
+    // «Режим выживания» → энергосбережение: half the threads
+    if let Some(t) = crate::survival::threads(full.threads) { push(&["-t", &t.to_string()]); }
     // chat sessions: POST /slots/0?action=save|restore
     push(&["--slot-save-path", &sessions_dir().display().to_string()]);
 

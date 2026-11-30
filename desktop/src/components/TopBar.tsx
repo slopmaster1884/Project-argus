@@ -5,6 +5,7 @@ import { useT, type I18nKey } from "../lib/i18n";
 import clsx from "clsx";
 import { useCluster } from "../store/cluster";
 import { gb } from "../lib/format";
+import SurvivalBadge from "./survival/SurvivalBadge";
 
 const titleKey: Record<string, I18nKey> = { chat: "nav.chat", devices: "nav.devices", models: "nav.models", api: "nav.api", parallel: "nav.parallel", features: "nav.features", queue: "nav.queue", knowledge: "nav.knowledge" };
 
@@ -47,6 +48,7 @@ export default function TopBar() {
           <button title="Доступно обновление — нажмите, чтобы решить" onClick={() => setUpdateDialog(true)}
             className="tag shrink-0 border border-pl-green/60 text-pl-green hover:bg-pl-green/10">⬆ {upd}</button>
         )}
+        <SurvivalBadge />
         <button title={t("ap.open")} onClick={() => useAppearanceUi.getState().setOpen(true)} className="icon-btn text-pl-blue">
           <Palette size={13} />
         </button>
