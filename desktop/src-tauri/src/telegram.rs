@@ -59,6 +59,13 @@ pub async fn supervise(st: Arc<AppState>) {
     let mut hist_token = String::new();
     let mut histories: HashMap<i64, Vec<Value>> = HashMap::new();
     loop {
+        // «Режим выживания» (offline): the bot is paused, nothing goes to api.telegram.org
+        if crate::survival::offline() {
+            set_status(if crate::features::get().telegram.enabled { "выключен: режим выживания (офлайн)" } else { "" });
+            cur_token.clear();
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            continue;
+        }
         let tg = crate::features::get().telegram;
         if !tg.enabled || tg.token.is_empty() {
             set_status(if tg.enabled { "нет токена" } else { "" });
