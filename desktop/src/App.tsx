@@ -26,11 +26,14 @@ import AppearanceDialog from "./components/fx/AppearanceDialog";
 import { useAppearanceUi } from "./lib/theme";
 import { reattach, applyEngine } from "./lib/launch";
 import { setPlatform } from "./lib/agent";
+import SurvivalTour from "./components/survival/SurvivalTour";
+import { useSurvival } from "./lib/survival";
 
 export default function App() {
   const { view, setSnapshot, wizardOpen, lanDialog, netDiag, tourOpen, firstRunOpen, setRun, updateDialog, aboutOpen } = useCluster();
   const nodeAsk = useNodeToAsk();
   const ui = useAppearanceUi();
+  const survivalTour = useSurvival((s) => s.tourOpen);
   const [splashDone, setSplashDone] = useState(0);
   const endSplash = useCallback(() => setSplashDone(useAppearanceUi.getState().splash), []);
 
@@ -108,6 +111,7 @@ export default function App() {
       {tourOpen && <Tour />}
       {aboutOpen && <AboutDialog />}
       {updateDialog ? <UpdateDialog /> : nodeAsk && !wizardOpen && !tourOpen && !firstRunOpen && <NodeUpdateDialog key={nodeAsk[0].id} node={nodeAsk[0]} version={nodeAsk[1]} />}
+      {survivalTour && <SurvivalTour />}
       <Toaster />
       <Fx />
       {ui.open && <AppearanceDialog onClose={() => ui.setOpen(false)} onSplash={ui.replaySplash} />}
