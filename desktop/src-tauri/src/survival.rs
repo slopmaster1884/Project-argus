@@ -29,6 +29,7 @@ const RESERVE: u64 = 2 << 30;
 /// node app external files dir (writable by `adb shell`, readable by the app without permissions)
 const PHONE_DIR: &str = "/storage/emulated/0/Android/data/com.harkcluster.node/files";
 const KIT_INDEX: &str = "kit-index.json";
+const GIB: f64 = (1u64 << 30) as f64;
 
 // ---------------------------------------------------------------- settings
 
@@ -498,7 +499,7 @@ async fn run_export(app: AppHandle, st: Arc<AppState>, dest: PathBuf) -> Result<
     let root = dest.join("argus-kit");
     let total: u64 = list.iter().map(|(p, ..)| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)).sum();
     let free = free_bytes(&dest);
-    if free > 0 && free < total { bail!("на носителе мало места: нужно {:.1} ГБ, свободно {:.1} ГБ", total as f64 / 1e9, free as f64 / 1e9); }
+    if free > 0 && free < total { bail!("на носителе мало места: нужно {:.1} ГБ, свободно {:.1} ГБ", total as f64 / GIB, free as f64 / GIB); }
     rt_set(|v| { v.running = true; v.task = "export".into(); v.total = total; v.done = 0; v.error = None; v.message = None; });
     let m = manifest();
     let mut files = vec![];
@@ -629,7 +630,7 @@ async fn replicate(st: &Arc<AppState>) {
         if missing.is_empty() { v.state = "ok".into(); v.detail = "Копия на месте".into(); set(v); continue; }
         if let Some(free) = v.free_bytes { if free < miss_bytes + (300 << 20) {
             v.state = "nospace".into();
-            v.detail = format!("Мало места: нужно {:.1} ГБ, свободно {:.1} ГБ", miss_bytes as f64 / 1e9, free as f64 / 1e9);
+            v.detail = format!("Мало места: нужно {:.1} ГБ, свободно {:.1} ГБ", miss_bytes as f64 / GIB, free as f64 / GIB);
             set(v); continue;
         } }
         for (local, remote, _size, sha) in missing {

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Battery, CloudOff, Download, ExternalLink, FolderInput, HardDrive, Pause, Power, Smartphone, Usb, Wifi, X } from "lucide-react";
 import clsx from "clsx";
 import GadsdenFlag from "./GadsdenFlag";
@@ -28,17 +29,26 @@ export default function SurvivalBadge() {
   useSurvivalSync();
   useLang((s) => s.lang);
   const { status, panelOpen, setPanel } = useSurvival();
-  if (!status?.cfg.enabled) return panelOpen ? <SurvivalPanel /> : null;
+  const [tip, setTip] = useState<DOMRect | null>(null);
+  if (!status?.cfg.enabled) return panelOpen ? createPortal(<SurvivalPanel />, document.body) : null;
   const busy = status.dl.running;
   return (
     <>
-      <button title={tr("Режим выживания включён", "Survival mode is on")} aria-label={tr("Режим выживания включён", "Survival mode is on")}
-        onClick={() => setPanel(!panelOpen)} data-tour="survival"
-        className={clsx("icon-btn relative w-auto px-1.5", panelOpen && "border-pl-blue/70 shadow-[0_0_14px_-4px_rgb(var(--accent-glow)/.9)]")}>
-        <GadsdenFlag size={14} />
+      <button aria-label={tr("Режим выживания включён", "Survival mode is on")} aria-describedby={tip ? "survival-tip" : undefined}
+        onClick={() => { setTip(null); setPanel(!panelOpen); }} data-tour="survival"
+        onMouseEnter={(e) => setTip(e.currentTarget.getBoundingClientRect())} onMouseLeave={() => setTip(null)}
+        onFocus={(e) => setTip(e.currentTarget.getBoundingClientRect())} onBlur={() => setTip(null)}
+        className={clsx("icon-btn relative w-auto px-1", panelOpen && "border-pl-blue/70 shadow-[0_0_14px_-4px_rgb(var(--accent-glow)/.9)]")}>
+        <GadsdenFlag size={17} className="rounded-[2px]" />
         {busy && <span className="absolute -right-0.5 -top-0.5 h-2 w-2 animate-pulse rounded-full bg-pl-orange" />}
       </button>
-      {panelOpen && <SurvivalPanel />}
+      {/* portal: the glass header (backdrop-filter + overflow-hidden) would clip a tooltip inside it */}
+      {tip && !panelOpen && createPortal(
+        <span id="survival-tip" role="tooltip" style={{ top: tip.bottom + 8, left: tip.left + tip.width / 2 }}
+          className="pointer-events-none fixed z-[70] -translate-x-1/2 whitespace-nowrap rounded-md border border-pl-line2/70 bg-pl-bg2 px-2 py-1 text-2xs text-pl-text shadow-lg">
+          {tr("Режим выживания включён", "Survival mode is on")}{busy ? ` · ${tr("качаю набор", "downloading the kit")}` : ""}
+        </span>, document.body)}
+      {panelOpen && createPortal(<SurvivalPanel />, document.body)}
     </>
   );
 }

@@ -113,7 +113,7 @@ function mockStatus(): SurvivalStatus {
     fit, level, items, readyBytes, needBytes, dl: { ...mockDl }, phoneNeedBytes: pn, ownFiles: 3,
     phones: [
       { id: "R58M", name: "Galaxy Note10+", link: "usb", freeBytes: 41 * 2 ** 30, needBytes: pn, state: "ok", detail: "Копия на месте", copied: 4, total: 4 },
-      { id: "LM-G", name: "LG G8", link: "usb", freeBytes: 2.1 * 2 ** 30, needBytes: pn, state: "nospace", detail: "Мало места: нужно 5.6 ГБ, свободно 2.3 ГБ", copied: 1, total: 4 },
+      { id: "LM-G", name: "LG G8", link: "usb", freeBytes: 2.1 * 2 ** 30, needBytes: pn, state: "nospace", detail: "Мало места: нужно 6.2 ГБ, свободно 2.1 ГБ", copied: 1, total: 4 },
       { id: "lan:192.168.1.41:50052", name: "Galaxy Tab A", link: "wifi", freeBytes: null, needBytes: pn, state: "wifi", detail: "Копия набора — только по USB-кабелю (по Wi-Fi пока нет)", copied: 0, total: 4 },
     ],
     manifestVersion: MANIFEST.version, manifestUpdated: MANIFEST.updated,
