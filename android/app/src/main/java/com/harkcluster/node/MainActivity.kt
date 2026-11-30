@@ -43,6 +43,8 @@ class MainActivity : Activity() {
     private lateinit var roleTitle: TextView; private lateinit var roleHint: TextView; private lateinit var roleHelper: TextView
     private lateinit var roleSide: TextView; private lateinit var zimStatus: TextView; private lateinit var zimButton: Button
     private lateinit var heatHint: TextView
+    private lateinit var filesList: LinearLayout; private lateinit var filesInfo: TextView
+    private var filesShown = ""
     private lateinit var wifiToggle: Button; private lateinit var wifiAddr: TextView; private lateinit var wifiInfo: TextView
     private lateinit var wifiWarn: TextView; private lateinit var wifiBattery: Button
     private lateinit var secureToggle: Button; private lateinit var securePin: TextView; private lateinit var secureInfo: TextView
@@ -103,6 +105,18 @@ class MainActivity : Activity() {
             zimStatus = label("", 11f, DIM, mono = false).apply { setPadding(0, dp(10), 0, dp(6)) }
             zimButton = btn("Выбрать .zim", CYAN) { pickZim() }
             addView(roleTitle); addView(roleHint); addView(roleHelper); addView(roleSide); addView(zimStatus); addView(zimButton)
+        })
+
+        // «Папки для Argus»: SAF folders served read-only on :50064 to the PC's «Поиск» (Files.kt)
+        root.addView(section("Папки для Argus"))
+        root.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; background = box(PANEL); setPadding(dp(16), dp(14), dp(16), dp(14))
+            addView(label("Argus на ПК сможет искать по документам в этих папках (только чтение). Доступ — только с ключом сопряжения.", 12f, DIM, mono = false)
+                .apply { setPadding(0, 0, 0, dp(8)) })
+            filesList = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            filesInfo = label("", 11f, DIM, mono = false).apply { setPadding(0, dp(6), 0, dp(8)) }
+            addView(filesList); addView(filesInfo)
+            addView(btn("Добавить папку", CYAN) { pickFolder() })
         })
 
         // Wi-Fi mode: rpc-server on 0.0.0.0:50052 + UDP beacon so Argus finds the node on the home LAN
@@ -196,9 +210,54 @@ class MainActivity : Activity() {
         }.onFailure { Toast.makeText(this, "Нет файлового менеджера: ${it.message}", Toast.LENGTH_LONG).show() }
     }
 
+    // «Папки для Argus»: system folder picker; the read permission is made persistable in Files.addTree
+    private val REQ_TREE = 43
+    private fun pickFolder() {
+        runCatching {
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), REQ_TREE)
+        }.onFailure { Toast.makeText(this, "Нет выбора папок: ${it.message}", Toast.LENGTH_LONG).show() }
+    }
+
+    private fun renderFolders() {
+        val roots = Files.roots(this)
+        val ok = runCatching { Files.granted(this) }.getOrDefault(emptySet())
+        val key = roots.joinToString("|") { it.id + (it.uri.toString() in ok) }
+        if (key != filesShown) {
+            filesShown = key
+            filesList.removeAllViews()
+            for (r in roots) filesList.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(4), 0, dp(4))
+                val granted = r.uri.toString() in ok
+                addView(label((if (granted) "▸ " else "▲ ") + r.name + (if (granted) "" else " — нет доступа, добавьте заново"), 13f,
+                    if (granted) TEXT else AMBER, mono = false), LinearLayout.LayoutParams(0, -2, 1f))
+                addView(btn("Убрать", RED) {
+                    AlertDialog.Builder(this@MainActivity, android.R.style.Theme_Material_Dialog_Alert)
+                        .setMessage("Убрать папку «${r.name}»? Файлы на телефоне не удаляются — Argus просто перестанет их видеть.")
+                        .setPositiveButton("Убрать") { _, _ -> Files.removeRoot(this@MainActivity, r.id); filesShown = ""; tick(reschedule = false) }
+                        .setNegativeButton("Отмена", null).show()
+                })
+            })
+        }
+        filesInfo.text = when {
+            roots.isEmpty() -> "Папок пока нет."
+            Files.error != null -> "Ошибка: ${Files.error}"
+            Files.running -> "Доступно Argus: ${Files.host}:${Files.PORT} · запросов ${Files.served} · отказано ${Files.denied}"
+            else -> "Заработает, когда узел запущен."
+        }
+        filesInfo.setTextColor(if (Files.error != null) RED else DIM)
+    }
+
     @Deprecated("Activity result API is androidx-only; this app has no androidx")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_TREE && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            val r = runCatching { Files.addTree(applicationContext, uri) }
+            Toast.makeText(this, r.fold({ "Папка добавлена: ${it.name}" }, { "Ошибка: ${it.message}" }), Toast.LENGTH_LONG).show()
+            filesShown = ""; tick(reschedule = false)
+            return
+        }
         if (requestCode != REQ_ZIM || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         thread(name = "zim-import") {
@@ -347,6 +406,7 @@ class MainActivity : Activity() {
 
         renderWifi()
         renderRole()
+        renderFolders()
         renderChecks()
         updStatus.text = buildString {
             if (Updater.progress >= 0) append("Загрузка: ${Updater.progress}%") else append(Updater.status)

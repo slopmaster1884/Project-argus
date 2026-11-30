@@ -26,6 +26,8 @@ import java.net.URL
  *   library — kiwix-serve :50063 (Library below), .zim picked on the phone (SAF) into filesDir/zim
  *   search  — 0.4 «Поиск»: llama-server --embedding :50060 (Embeddings below), model from the PC like voice;
  *             reported as "embeddings" in the roles map (desktop nodesvc.rs / roles_extra.rs)
+ *   files   — «Папки для Argus»: read-only HTTP :50064 over SAF folders the user picked (Files.kt); not assigned by
+ *             the PC — it runs with the node whenever at least one folder is chosen
  * Every assignment is persisted in prefs "node"/"role_<name>" and relaunched when the service is recreated;
  * every stop (role_stop, role=idle, legacy helper_stop, beacon `"<role>":false`) also forgets it.
  */
@@ -128,6 +130,7 @@ object Roles {
         .put("voice", Voice.json())
         .put("library", Library.json())
         .put("embeddings", Embeddings.json())
+        .put("files", Files.json())          // «Папки для Argus»: read-only file server :50064 (Files.kt), Bearer token
 }
 
 /** Persisted role assignments: prefs "node", key role_<name> = JSON. */

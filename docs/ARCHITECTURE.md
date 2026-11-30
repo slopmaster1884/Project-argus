@@ -55,6 +55,19 @@ UI: Palantir Blueprint-style dark ops console (topology graph, object inspector,
   (agent tool `subtask`) send small LLM work to a ready helper and fall back to the main model when it fails or disappears.
 - «Поиск»: `roles_extra.rs` assigns llama-server `--embedding` (:50060) to Argus Node 0.4 nodes that report an
   `embeddings` role; `rag.rs` uses it and fails over to the next node / the PC embedding server mid-index and mid-search.
+- «Папки для Argus» / «Файлы телефонов» (Argus Node `Files.kt`, desktop `rag.rs`): the user picks folders on the phone
+  (SAF `ACTION_OPEN_DOCUMENT_TREE`, persistable read permission, prefs `node`/`files_roots`); the node serves them
+  **read-only** over HTTP on **:50064** (`Files.PORT` / `nodesvc::FILES_PORT`; 127.0.0.1 in USB mode, 0.0.0.0 in
+  Wi-Fi mode; USB PC side `adb forward tcp:50164 tcp:50064`, +10 per further phone — same scheme as the other roles).
+  `GET /files/roots`, `/files/list?root=&path=`, `/files/get?root=&path=` (Range → 206); every request needs
+  `Authorization: Bearer <node token>` (the PIN-pairing token, docs/SECURITY.md), otherwise 401. Announced as
+  `"files":{"state","port","roots"}` in the roles map (beacon / `argus-status`), found by `nodesvc` like the other
+  services. «Знания» → «Файлы телефонов» (opt-in checkbox) walks every ready phone and indexes .txt/.md/.docx/.pdf/.html
+  (`textx::extract_bytes`) into the same RAG index under `phone://<device>/<folder>/<path>`.
+- **Node ports, one block:** 50052 rpc (50072 behind the secured gateway), 50053 UDP beacon, 50060 «Поиск»,
+  50061 «Голос», 50062 «Помощник», 50063 «Библиотека», **50064 «Папки для Argus»**; PC side of USB forwards =
+  phone port + 100 + 10·slot (50160–50164 for the first phone). PC-only: 50055 updates/helper models, 50070 PC
+  embedding server, 50080 webchat.
 
 ### Experiment «Роли» (0.3.2): the «Помощник» role (`helper.rs`, UI `ParallelTest.tsx`, `lib/helpers.ts`)
 - Off by default (`set_roles_enabled`). A node with role `helper` runs its **own** `llama-server` (static aarch64 build

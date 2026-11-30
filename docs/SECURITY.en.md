@@ -91,8 +91,27 @@ implementations: `desktop/src-tauri/src/rpcauth.rs` (PC), the python gateway in 
   the TCP session. This is not a TLS/VPN replacement. On untrusted networks use WireGuard/Tailscale or USB;
 * access to the PC or the node itself: the token is stored in plain text in Argus settings (`argus-settings.json` in the
   config folder) and in a file on the node; whoever can read those files can connect;
-* other node ports: the Helper / voice / library roles (50061, 50063, …) are not covered;
+* other node ports: the Helper / voice / library roles (50061, 50063, …) are not covered (except «Folders for
+  Argus» on 50064, below: the same token is mandatory there);
 * rpc-server vulnerabilities exploited by someone who has the token.
+
+## «Folders for Argus» (phone files, port 50064)
+
+Folders the user picked in Argus Node (Android system folder picker) are served to Argus on the PC for «Search» (`Files.kt`):
+
+* **read-only**: only `GET`/`HEAD` on `/files/roots`, `/files/list`, `/files/get`; no write/delete/rename (other methods → 405);
+* **only inside the picked folders**: paths are walked name by name from the picked tree root via `DocumentsContract`
+  (`..`, `.` and empty segments are refused); the app holds no storage permission, only SAF grants for those folders;
+* **token only**: every request needs `Authorization: Bearer <node token>` (the same 32-byte token PIN pairing hands
+  out, `filesDir/rpc_token`); missing / wrong → `401` (delayed). Works even with secured RPC off — the node always has a token;
+* where the PC gets it: Wi-Fi node — from PIN pairing (`rpc_tokens`; unpaired → no files over Wi-Fi); USB phone —
+  `adb shell dumpsys activity service com.harkcluster.node/.RpcService files-token` (needs the DUMP permission adb
+  shell has and normal apps do not; adb access already means full trust in that PC);
+* USB mode listens on 127.0.0.1 only (adb forward), Wi-Fi mode on 0.0.0.0; «Remove» a folder (or revoke it in Android
+  settings) closes it at once; «Reset key» changes the token.
+
+Honestly: like RPC, the traffic is **not encrypted** — file contents and the token header are visible to anyone
+sniffing the network. Trusted Wi-Fi (or VPN) only; USB elsewhere.
 
 ## Limitations
 

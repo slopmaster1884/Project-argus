@@ -804,11 +804,14 @@ export async function onQueueUpdate(cb: (s: QueueState) => void): Promise<() => 
 
 export interface RagStatus {
   folder: string; files: number; chunks: number; model: string; customUrl: string; indexing: boolean;
+  /** «Файлы телефонов»: also index folders shared in Argus Node («Папки для Argus») */
+  phones: boolean; phoneFiles: number;
   done: number; total: number; current: string; message: string; errors: string[];
 }
 export interface RagHit { source: string; text: string; score: number }
 export const ragStatus = () => (isTauri ? tauriInvoke<RagStatus>("rag_status") : noTauri());
-export const ragIndex = (folder: string, url: string | null) => (isTauri ? tauriInvoke<RagStatus>("rag_index", { folder, url }) : noTauri());
+export const ragIndex = (folder: string, url: string | null, phones?: boolean) =>
+  (isTauri ? tauriInvoke<RagStatus>("rag_index", { folder, url, phones: phones ?? null }) : noTauri());
 export const ragSearch = (query: string, k = 5) => (isTauri ? tauriInvoke<RagHit[]>("rag_search", { query, k }) : noTauri());
 export async function onRagProgress(cb: (s: RagStatus) => void): Promise<() => void> {
   if (!isTauri) return () => {};

@@ -2,7 +2,8 @@
 // Агент пользуется этим через инструменты search_files, wiki_search, wiki_read.
 import { useEffect, useState } from "react";
 import { toastError } from "../lib/errors";
-import { BookOpen, FolderSearch, Loader2, Search } from "lucide-react";
+import { BookOpen, FolderSearch, Loader2, Search, Smartphone } from "lucide-react";
+import { tr } from "../lib/i18n";
 import { useCluster } from "../store/cluster";
 import {
   kiwixBooks, kiwixInfo, kiwixRead, kiwixSearch, kiwixSetUrl, onRagProgress, ragIndex, ragSearch, ragStatus,
@@ -25,19 +26,20 @@ function FilesPanel() {
   const [st, setSt] = useState<RagStatus | null>(null);
   const [folder, setFolder] = useState("");
   const [url, setUrl] = useState("");
+  const [phones, setPhones] = useState<boolean | null>(null);
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<RagHit[] | null>(null);
   const [searching, setSearching] = useState(false);
 
   useEffect(() => {
     let off: (() => void) | undefined;
-    ragStatus().then((s) => { setSt(s); setFolder((f) => f || s.folder); setUrl((u) => u || s.customUrl); }).catch(() => {});
+    ragStatus().then((s) => { setSt(s); setFolder((f) => f || s.folder); setUrl((u) => u || s.customUrl); setPhones((p) => p ?? !!s.phones); }).catch(() => {});
     onRagProgress(setSt).then((f) => (off = f));
     return () => off?.();
   }, []);
 
   async function index() {
-    try { setSt(await ragIndex(folder.trim(), url.trim() || null)); } catch (e) { toastError(e); }
+    try { setSt(await ragIndex(folder.trim(), url.trim() || null, !!phones)); } catch (e) { toastError(e); }
   }
   async function search() {
     setSearching(true); setHits(null);
@@ -52,10 +54,21 @@ function FilesPanel() {
       <label className="block text-pl-mute">Папка
         <div className="mt-1 flex gap-2">
           <input value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="C:\Users\me\Documents" className={`${input} font-mono`} />
-          <button className="btn-primary" disabled={!folder.trim() || st?.indexing} onClick={index}>
+          <button className="btn-primary" disabled={(!folder.trim() && !phones) || st?.indexing} onClick={index}>
             {st?.indexing ? <Loader2 size={13} className="animate-spin" /> : null}{st?.files ? "Обновить" : "Проиндексировать"}
           </button>
         </div>
+      </label>
+      <label className="flex cursor-pointer items-start gap-2 text-pl-mute">
+        <input type="checkbox" className="mt-0.5 accent-[rgb(var(--pl-blue2))]" checked={!!phones} disabled={st?.indexing}
+          onChange={(e) => setPhones(e.target.checked)} />
+        <span>
+          <span className="flex items-center gap-1 text-pl-text"><Smartphone size={13} /> {tr("Файлы телефонов", "Phone files")}</span>
+          <span className="block text-2xs text-pl-dim">{tr(
+            "Папки, выбранные в Argus Node → «Папки для Argus». Только чтение, по ключу сопряжения: USB — сразу, Wi-Fi — после добавления по PIN. .txt, .md, .docx, .pdf, .html.",
+            "Folders picked in Argus Node → “Folders for Argus”. Read-only, with the pairing key: USB right away, Wi-Fi after PIN pairing. .txt, .md, .docx, .pdf, .html.")}
+            {st?.phoneFiles ? ` ${tr("В индексе с телефонов:", "Indexed from phones:")} ${st.phoneFiles}` : ""}</span>
+        </span>
       </label>
       <details className="text-pl-dim">
         <summary className="cursor-pointer">Сервис поиска</summary>
