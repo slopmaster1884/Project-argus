@@ -119,23 +119,53 @@ pub async fn supervise(st: Arc<AppState>) {
             h.push(json!({ "role": "user", "content": text }));
             if h.len() > HISTORY { let cut = h.len() - HISTORY; h.drain(..cut); }
             let _ = api(&cur_token, "sendChatAction", json!({ "chat_id": chat, "action": "typing" }), 10).await;
-            let reply = match ask(&st, h.clone(), &text).await {
-                Ok(r) => { h.push(json!({ "role": "assistant", "content": r })); r }
-                Err(e) => { h.pop(); format!("Ошибка: {e}") }
+            let (reply, photo) = match ask(&st, h.clone(), &text).await {
+                Ok((r, p)) => { h.push(json!({ "role": "assistant", "content": r })); (r, p) }
+                Err(e) => { h.pop(); (format!("Ошибка: {e}"), None) }
             };
             send(&cur_token, chat, &reply).await;
+            // «Командир»: the first picture of the best article as a photo (bytes from the node's kiwix-serve)
+            if let Some(im) = photo {
+                match crate::kiwix::image_bytes(&st, &im.path).await {
+                    Ok((bytes, ct)) => if let Err(e) = send_photo(&cur_token, chat, bytes, &ct, &im.caption).await { log::warn!("telegram photo: {e}"); },
+                    Err(e) => log::info!("telegram photo skipped: {e}"),
+                }
+            }
         }
     }
 }
 
-async fn ask(st: &AppState, messages: Vec<Value>, prompt: &str) -> anyhow::Result<String> {
+/// sendPhoto with the picture bytes (multipart/form-data built by hand: reqwest is built without «multipart»).
+async fn send_photo(token: &str, chat: i64, bytes: Vec<u8>, ctype: &str, caption: &str) -> anyhow::Result<()> {
+    let boundary = format!("argus{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+    let ext = match ctype { "image/png" => "png", "image/webp" => "webp", "image/gif" => "gif", _ => "jpg" };
+    let caption: String = caption.chars().take(1000).collect();
+    let mut body: Vec<u8> = Vec::with_capacity(bytes.len() + 512);
+    let mut field = |name: &str, val: &str| {
+        body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{val}\r\n").as_bytes());
+    };
+    field("chat_id", &chat.to_string());
+    if !caption.is_empty() { field("caption", &caption); }
+    body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"article.{ext}\"\r\nContent-Type: {ctype}\r\n\r\n").as_bytes());
+    body.extend_from_slice(&bytes);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    let r: Value = http().post(format!("https://api.telegram.org/bot{token}/sendPhoto"))
+        .header("content-type", format!("multipart/form-data; boundary={boundary}")).body(body)
+        .timeout(Duration::from_secs(60)).send().await?.json().await?;
+    if r["ok"].as_bool() != Some(true) { anyhow::bail!("{}", r["description"].as_str().unwrap_or("Telegram API error")); }
+    Ok(())
+}
+
+async fn ask(st: &AppState, messages: Vec<Value>, prompt: &str) -> anyhow::Result<(String, Option<crate::kiwix::LibImage>)> {
     let t = crate::features::route(st, prompt, crate::commander::remote_on(st)).await;
     // «Командир» in chats (commander.settings.remote): its prompt + library articles, cards appended as text
     let mut messages = Value::Array(messages);
     let mut cards = String::new();
+    let mut photo = None;
     if crate::commander::remote_on(st) {
         let hits = crate::commander::prepare_remote(st, &mut messages, prompt).await;
         if !hits.is_empty() { cards = format!("\n\n{}", crate::kiwix::cards_text(&hits)); }
+        photo = hits.iter().find_map(|h| h.images.first().cloned());
     }
     let mut body = json!({ "model": t.model, "messages": crate::features::prepare_messages(&t.base, &messages).await, "stream": false });
     if t.kind == "helper" { body["chat_template_kwargs"] = json!({ "enable_thinking": false }); }
@@ -145,7 +175,7 @@ async fn ask(st: &AppState, messages: Vec<Value>, prompt: &str) -> anyhow::Resul
     let v: Value = r.json().await?;
     if !code.is_success() { anyhow::bail!("HTTP {code}: {}", v["error"]["message"].as_str().unwrap_or("")); }
     let content = v["choices"][0]["message"]["content"].as_str().unwrap_or("").to_string();
-    Ok(crate::helper::strip_think(&content) + &cards)
+    Ok((crate::helper::strip_think(&content) + &cards, photo))
 }
 
 #[cfg(test)]

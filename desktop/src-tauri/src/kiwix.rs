@@ -46,7 +46,16 @@ pub struct WikiHit {
     pub book: String,
     pub book_title: String,
     pub node_label: String,
+    /// pictures of the article (only the top hits of a search, see search_all); empty for nopic books
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<LibImage>,
 }
+
+/// A picture of an article: `path` = /content/<book>/… inside the same book, `url` = the same path on the reader
+/// proxy (http://127.0.0.1:<port>/content/…, "" if the proxy did not start), `lib` = argus-lib://<book>/… for the model.
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LibImage { pub path: String, pub url: String, pub lib: String, pub caption: String }
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -62,7 +71,7 @@ pub struct KiwixInfo { pub url: String, pub base: Option<String>, pub phone: boo
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
-pub struct Article { pub book: String, pub path: String, pub title: String, pub text: String, pub book_title: String, pub node_label: String }
+pub struct Article { pub book: String, pub path: String, pub title: String, pub text: String, pub book_title: String, pub node_label: String, pub images: Vec<LibImage> }
 
 #[derive(Serialize, Clone, Default)]
 #[serde(rename_all = "camelCase")]
@@ -273,7 +282,7 @@ fn parse_search(html: &str, book: &str) -> Vec<(String, String, String)> {
 async fn search_in(c: &reqwest::Client, book: &Book, q: &str) -> Vec<WikiHit> {
     let base = &book.base;
     let hit = |title: String, path: String, snippet: String| WikiHit {
-        title, path, snippet, book: book.name.clone(), book_title: book.title.clone(), node_label: book.node_label.clone(),
+        title, path, snippet, book: book.name.clone(), book_title: book.title.clone(), node_label: book.node_label.clone(), images: Vec::new(),
     };
     let url = format!("{base}/search?pattern={}&books.name={}&pageLength=10", enc(q), enc(&book.name));
     if let Ok(html) = get_text(c, &url).await {
@@ -340,7 +349,143 @@ pub async fn search_all(st: &AppState, q: &str, lang: Option<&str>, limit: usize
         round += 1;
     }
     out.truncate(limit);
+    attach_images(&mut out, IMG_HITS).await;
     Ok(out)
+}
+
+// ---------------------------------------------------------------- article pictures
+
+const MAX_IMAGES: usize = 4;
+/// search hits that get pictures (one extra page request each, in parallel)
+const IMG_HITS: usize = 3;
+const MIN_IMG_PX: u32 = 60;
+
+fn num_attr(tag: &str, name: &str) -> Option<u32> {
+    let v = attr(tag, name)?;
+    let d: String = v.trim().chars().take_while(|c| c.is_ascii_digit()).collect();
+    d.parse().ok()
+}
+
+/// src of an <img> resolved against the page path; only paths inside the same book (/content/<book>/…) pass.
+fn resolve_src(src: &str, page: &str) -> Option<String> {
+    let src = src.trim().split(['#', '?']).next().unwrap_or("");
+    let low = src.to_ascii_lowercase();
+    if src.is_empty() || low.starts_with("data:") || low.starts_with("//") || low.contains("://") || low.starts_with("javascript:") { return None; }
+    let (book, _) = split_content(page)?;
+    let joined = if src.starts_with('/') { src.to_string() } else {
+        let dir = page.rsplit_once('/').map(|x| x.0).unwrap_or("");
+        format!("{dir}/{src}")
+    };
+    let mut segs: Vec<&str> = Vec::new();
+    for s in joined.split('/') {
+        match s { "" | "." => {}, ".." => { segs.pop(); }, x => segs.push(x) }
+    }
+    let p = format!("/{}", segs.join("/"));
+    if p.starts_with(&format!("/content/{book}/")) && !p.contains('\\') { Some(p) } else { None }
+}
+
+/// Caption of the picture at `at` (its <img> tag ends at `end`): <figcaption> of the same <figure>,
+/// MediaWiki's .thumbcaption, else "".
+fn caption_after(html: &str, end: usize) -> String {
+    let rest = &html[end..];
+    let mut lim = rest.len().min(3000);
+    while !rest.is_char_boundary(lim) { lim -= 1; }
+    if let Some(n) = rest[..lim].find("<img") { lim = n; }
+    let win = &rest[..lim];
+    let fig_end = win.find("</figure>").unwrap_or(win.len());
+    if let Some(a) = win[..fig_end].find("<figcaption") {
+        let inner = &win[a..fig_end];
+        let inner = inner.split_once('>').map(|x| x.1).unwrap_or("");
+        let inner = inner.split("</figcaption>").next().unwrap_or(inner);
+        return crate::textx::strip_html(inner).split_whitespace().collect::<Vec<_>>().join(" ");
+    }
+    if let Some(a) = win.find("thumbcaption") {
+        let inner = win[a..].split_once('>').map(|x| x.1).unwrap_or("");
+        // <div class="magnify">…</div> sits inside the caption
+        let mut inner = inner.to_string();
+        if let Some(m) = inner.find("<div class=\"magnify\"") {
+            if let Some(e) = inner[m..].find("</div>") { inner.replace_range(m..m + e + 6, ""); }
+        }
+        let inner = inner.split("</div>").next().unwrap_or("");
+        return crate::textx::strip_html(inner).split_whitespace().collect::<Vec<_>>().join(" ");
+    }
+    String::new()
+}
+
+/// Up to `max` content pictures of an article page: (path inside the book, caption). Icons, flags, math and
+/// tiny pictures (< 60 px by the width/height attributes) and svg icons are skipped; a nopic book gives none.
+pub fn extract_images(html: &str, page: &str, max: usize) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut from = 0;
+    while out.len() < max {
+        let Some(i) = html[from..].find("<img") else { break };
+        let i = from + i;
+        let Some(gt) = html[i..].find('>') else { break };
+        let end = i + gt + 1;
+        from = end;
+        let next = html[i + 4..].chars().next();
+        if !matches!(next, Some(' ') | Some('\t') | Some('\n') | Some('\r')) { continue; }
+        let tag = format!(" {}", &html[i + 4..end - 1].replace(['\n', '\r', '\t'], " "));
+        let class = attr(&tag, "class").unwrap_or_default().to_ascii_lowercase();
+        if ["icon", "flag", "mwe-math", "noviewer", "emoji", "logo"].iter().any(|k| class.contains(k)) { continue; }
+        let (w, h) = (num_attr(&tag, "width"), num_attr(&tag, "height"));
+        if w.is_some_and(|x| x < MIN_IMG_PX) || h.is_some_and(|x| x < MIN_IMG_PX) { continue; }
+        let Some(src) = attr(&tag, "src").or_else(|| attr(&tag, "data-src")) else { continue };
+        let Some(path) = resolve_src(&src, page) else { continue };
+        let pl = path.to_ascii_lowercase();
+        // svg: icons and pictograms unless they say they are big
+        if pl.ends_with(".svg") && !(w.unwrap_or(0) >= 120 && h.unwrap_or(0) >= 120) { continue; }
+        if out.iter().any(|(p, _)| *p == path) { continue; }
+        let mut cap = caption_after(html, end);
+        if cap.is_empty() { cap = attr(&tag, "alt").unwrap_or_default().trim().to_string(); }
+        let cap: String = cap.chars().take(200).collect();
+        out.push((path, cap));
+    }
+    out
+}
+
+/// (path, caption) → LibImage with the reader proxy URL and the argus-lib:// form.
+async fn to_lib_images(list: Vec<(String, String)>) -> Vec<LibImage> {
+    if list.is_empty() { return Vec::new(); }
+    let port = proxy_port().await.ok();
+    list.into_iter().map(|(path, caption)| LibImage {
+        url: port.map(|p| format!("http://127.0.0.1:{p}{path}")).unwrap_or_default(),
+        lib: format!("argus-lib://{}", path.trim_start_matches("/content/")),
+        path, caption,
+    }).collect()
+}
+
+/// Pictures for the first `n` hits (one page request each, in parallel, 5 s each).
+async fn attach_images(hits: &mut [WikiHit], n: usize) {
+    let mut set = tokio::task::JoinSet::new();
+    for (i, h) in hits.iter().enumerate().take(n) {
+        let base = book_bases().lock().unwrap_or_else(|e| e.into_inner()).get(&h.book).cloned();
+        let Some(base) = base else { continue };
+        let path = h.path.clone();
+        set.spawn(async move {
+            let url = format!("{base}{path}");
+            let r = tokio::time::timeout(Duration::from_secs(5), get_text(&client(), &url)).await;
+            (i, match r { Ok(Ok(html)) => extract_images(&html, &path, MAX_IMAGES), _ => Vec::new() })
+        });
+    }
+    while let Some(r) = set.join_next().await {
+        if let Ok((i, list)) = r { if let Some(h) = hits.get_mut(i) { h.images = to_lib_images(list).await; } }
+    }
+}
+
+/// Bytes + content type of a picture inside a book (Telegram sendPhoto). `path` = /content/<book>/… or argus-lib://<book>/…
+pub async fn image_bytes(st: &AppState, path: &str) -> Result<(Vec<u8>, String), String> {
+    let p = match path.strip_prefix("argus-lib://") { Some(r) => format!("/content/{r}"), None => path.to_string() };
+    if p.contains("..") { return Err("bad path".into()); }
+    let (book, _) = split_content(&p).ok_or("не путь книги")?;
+    let base = base_for_book(st, &book).await?;
+    let r = client().get(format!("{base}{p}")).send().await.map_err(|e| e.to_string())?;
+    if !r.status().is_success() { return Err(format!("библиотека вернула {}", r.status())); }
+    let ct = r.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    if !ct.starts_with("image/") { return Err(format!("не картинка: {ct}")); }
+    let b = r.bytes().await.map_err(|e| e.to_string())?;
+    if b.len() > 10 * 1024 * 1024 { return Err("картинка больше 10 МБ".into()); }
+    Ok((b.to_vec(), ct))
 }
 
 /// "/content/<book>/<rest>" → (book, rest)
@@ -378,17 +523,20 @@ pub async fn read_article(st: &AppState, book: &str, path: &str) -> Result<Artic
     let base = base_for_book(st, &book).await?;
     let url = format!("{base}/content/{book}/{rest}");
     let html = get_text(&client(), &url).await?;
+    let page = format!("/content/{book}/{rest}");
+    let images = to_lib_images(extract_images(&html, &page, MAX_IMAGES)).await;
     let title = { let t = html_title(&html); if t.is_empty() { rest.rsplit('/').next().unwrap_or(rest.as_str()).replace('_', " ") } else { t } };
     let (book_title, node_label) = {
         let cat = catalog().lock().unwrap_or_else(|e| e.into_inner());
         cat.get(&base).and_then(|(_, r)| r.as_ref().ok()).and_then(|v| v.iter().find(|b| b.name == book))
             .map(|b| (b.title.clone(), b.node_label.clone())).unwrap_or_default()
     };
-    Ok(Article { path: format!("/content/{book}/{rest}"), book, title, text: clip_text(crate::textx::strip_html(&html)), book_title, node_label })
+    Ok(Article { path: page, book, title, text: clip_text(crate::textx::strip_html(&html)), book_title, node_label, images })
 }
 
 /// Library context for a chat prompt (Commander, web chat, Telegram): top hits + the text of the best article.
-pub async fn context_for(st: &AppState, q: &str, lang: Option<&str>) -> Option<LibContext> {
+/// `pics`: list the article's pictures for the model (desktop chat renders ![…](argus-lib://…); Telegram/web chat do not).
+pub async fn context_for(st: &AppState, q: &str, lang: Option<&str>, pics: bool) -> Option<LibContext> {
     let q: String = q.chars().take(200).collect();
     let hits = search_all(st, &q, lang, 4).await.ok()?;
     if hits.is_empty() { return None; }
@@ -400,12 +548,21 @@ pub async fn context_for(st: &AppState, q: &str, lang: Option<&str>) -> Option<L
             if let Ok(a) = read_article(st, &h.book, &h.path).await {
                 let t: String = a.text.chars().take(3000).collect();
                 block += &format!("Текст статьи [1]:\n{t}\n");
+                if pics { block += &images_block(&a.images); }
             }
         }
         block.push('\n');
     }
     block += "---\n\n";
     Some(LibContext { block, hits })
+}
+
+/// Pictures for the model: it may put one into the answer as ![подпись](argus-lib://…).
+pub fn images_block(images: &[LibImage]) -> String {
+    if images.is_empty() { return String::new(); }
+    let mut s = String::from("Картинки статьи (если подходит — приложи одну в ответ строкой ![подпись](адрес), адрес — ровно как здесь):\n");
+    for im in images { s += &format!("- ![{}]({})\n", if im.caption.is_empty() { "рисунок" } else { &im.caption }, im.lib); }
+    s
 }
 
 /// Cards as plain text (Telegram, web chat): title + snippet + path.
@@ -566,7 +723,7 @@ pub async fn library_suggest(state: State<'_, Arc<AppState>>, query: String, boo
             let Some(path) = e.get("path").and_then(|p| p.as_str()) else { continue };
             let path = if path.starts_with('/') { path.to_string() } else { format!("{}/{}", b.path.trim_end_matches('/'), path) };
             out.push(WikiHit { title: crate::textx::strip_html(e.get("label").or(e.get("value")).and_then(|l| l.as_str()).unwrap_or("")),
-                path, snippet: String::new(), book: b.name.clone(), book_title: b.title.clone(), node_label: b.node_label.clone() });
+                path, snippet: String::new(), book: b.name.clone(), book_title: b.title.clone(), node_label: b.node_label.clone(), images: Vec::new() });
         }
         if out.len() >= 10 { break; }
     }
@@ -582,7 +739,7 @@ pub async fn library_read(state: State<'_, Arc<AppState>>, book: String, path: S
 /// Library context block + hits for a prompt (ChatView «Командир» without agent mode).
 #[tauri::command]
 pub async fn library_context(state: State<'_, Arc<AppState>>, query: String, lang: Option<String>) -> Result<Option<LibContext>, String> {
-    Ok(context_for(&state, &query, lang.as_deref()).await)
+    Ok(context_for(&state, &query, lang.as_deref(), true).await)
 }
 
 /// Base URL of the reader proxy ("http://127.0.0.1:<port>"); pages are at <base>/content/<book>/<path>.
@@ -619,6 +776,24 @@ mod tests {
         assert!(lang_matches("rus", "ru"));
         assert!(lang_matches("eng,rus", "en"));
         assert!(!lang_matches("eng", "ru"));
+    }
+    #[test]
+    fn images() {
+        let page = "/content/w/A/Узел";
+        let html = r#"<p><img src="../I/flag.png" width="20" height="14"><img class="mw-icon" src="../I/x.png">
+<figure><img src="../I/Bowline.jpg" alt="alt" width="220" height="180"><figcaption>Беседочный <b>узел</b></figcaption></figure>
+<div class="thumb"><div class="thumbinner"><img src="./I/Reef.png.webp" width="200"><div class="thumbcaption"><div class="magnify"><a href="x"></a></div>Прямой узел</div></div></div>
+<img src="../I/Icon.svg"><img src="https://evil/x.jpg" width="300"><img src="/content/other/I/y.jpg"><img src="../I/Bowline.jpg"><img src="../../../etc/z.jpg" width="200">
+<img src="I/last.jpg" alt="Последняя"><img src="I/fifth.jpg"></p>"#;
+        let v = extract_images(html, page, 4);
+        assert_eq!(v, vec![
+            ("/content/w/I/Bowline.jpg".to_string(), "Беседочный узел".to_string()),
+            ("/content/w/A/I/Reef.png.webp".to_string(), "Прямой узел".to_string()),
+            ("/content/w/A/I/last.jpg".to_string(), "Последняя".to_string()),
+            ("/content/w/A/I/fifth.jpg".to_string(), String::new()),
+        ]);
+        assert!(extract_images("<p>nopic</p>", page, 4).is_empty());
+        assert_eq!(resolve_src("../../x.jpg", "/content/w/A/B"), None);
     }
     #[test]
     fn search_page() {

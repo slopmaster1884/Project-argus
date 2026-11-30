@@ -209,7 +209,7 @@ pub fn remote_system(st: &AppState) -> String {
 /// Prepends the system prompt and puts library articles into the last user message. Returns the hits (for text cards).
 pub async fn prepare_remote(st: &AppState, messages: &mut Value, prompt: &str) -> Vec<crate::kiwix::WikiHit> {
     let sys = json!({ "role": "system", "content": remote_system(st) });
-    let ctx = crate::kiwix::context_for(st, prompt, None).await;
+    let ctx = crate::kiwix::context_for(st, prompt, None, false).await;
     if let Some(arr) = messages.as_array_mut() {
         arr.retain(|m| m["role"] != "system");
         if let Some(c) = &ctx {

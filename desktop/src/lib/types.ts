@@ -204,7 +204,9 @@ export type FitLevel = "fits" | "tight" | "too-heavy";
 export interface ToolCall { id: string; name: string; arguments: string }
 
 /** «Библиотека» article shown as a card in the chat (agent tools, «Командир»). */
-export interface ArticleRef { title: string; book: string; bookTitle?: string; path: string; snippet?: string }
+/** a picture of a library article: path = /content/<book>/…, url = on the reader proxy, lib = argus-lib://<book>/… */
+export interface LibImage { path: string; url?: string; lib?: string; caption: string }
+export interface ArticleRef { title: string; book: string; bookTitle?: string; path: string; snippet?: string; images?: LibImage[] }
 
 export interface ChatMessage {
   id: string;

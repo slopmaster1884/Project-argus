@@ -74,7 +74,7 @@ function ToolResult({ m }: { m: ChatMessage }) {
     <div className="ml-4 border-l-2 border-pl-gold/50 pl-4">
       <div className="mb-1 font-mono text-2xs uppercase tracking-wider text-pl-gold">↳ {TOOL_LABEL[m.toolName ?? ""] ?? m.toolName} · результат</div>
       {m.image && <img src={m.image} alt="screenshot" className="mb-2 max-h-72 max-w-full border border-pl-line2" />}
-      {m.cards?.length ? <div className="mb-2"><ArticleCards cards={m.cards} max={m.toolName === "library_open" ? 1 : 3} /></div> : null}
+      {m.cards?.length ? <div className="mb-2"><ArticleCards cards={m.cards} max={m.toolName === "library_open" ? 1 : 3} gallery={m.toolName === "library_open"} /></div> : null}
       <pre className="overflow-x-auto whitespace-pre-wrap bg-pl-bg0 p-2 font-mono text-2xs leading-4 text-pl-mute">{long && !open ? m.content.slice(0, 400) + "…" : m.content}</pre>
       {long && <button className="font-mono text-2xs text-pl-dim hover:text-pl-text" onClick={() => setOpen(!open)}>{open ? "свернуть" : "показать всё"}</button>}
     </div>

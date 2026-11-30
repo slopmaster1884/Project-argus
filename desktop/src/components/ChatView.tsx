@@ -183,7 +183,7 @@ export default function ChatView() {
           : Array.isArray(a.content) ? [{ type: "text", text: block }, ...a.content] : a.content };
       }
       const cards: ArticleRef[] | undefined = ctxLib?.hits.length
-        ? ctxLib.hits.slice(0, 3).map((h) => ({ title: h.title, book: h.book, bookTitle: h.bookTitle, path: h.path, snippet: h.snippet })) : undefined;
+        ? ctxLib.hits.slice(0, 3).map((h) => ({ title: h.title, book: h.book, bookTitle: h.bookTitle, path: h.path, snippet: h.snippet, images: h.images })) : undefined;
       const aid = uid();
       st.pushMessage({ id: aid, role: "assistant", content: "", pending: true, model: routed ? `${routed.model} · Помощник` : undefined, sources: ctxRag?.sources, cards }, convId);
       const t0 = performance.now(); let first = 0, n = 0, server = false;

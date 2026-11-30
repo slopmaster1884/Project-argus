@@ -1,6 +1,8 @@
 import { Fragment, useState, type ReactNode } from "react";
 import { Check, ChevronRight, Copy } from "lucide-react";
-import { openExternal } from "../lib/api";
+import { openExternal, splitContentPath } from "../lib/api";
+import { libImagePath, libImageSrc, useLibImageBase } from "../lib/libimg";
+import { useCluster } from "../store/cluster";
 
 /** Small, dependency-free markdown renderer (no HTML injection): fenced code with copy, inline code,
  *  bold/italic, links, headings, lists, quotes, tables, <think> blocks. Tolerates unfinished streams. */
@@ -76,6 +78,7 @@ function Blocks({ src }: { src: string }) {
     const li = l.match(/^(\s*)([-*+]|\d+[.)])\s+(.*)/);
     if (li) {
       const ordered = /\d/.test(li[2]);
+      const start = ordered ? parseInt(li[2], 10) : 1;
       const items: string[] = [];
       while (i < lines.length) {
         const m = lines[i].match(/^(\s*)([-*+]|\d+[.)])\s+(.*)/);
@@ -84,7 +87,7 @@ function Blocks({ src }: { src: string }) {
         else break;
       }
       const Tag = ordered ? "ol" : "ul";
-      out.push(<Tag key={key++} className={`${ordered ? "list-decimal" : "list-disc"} space-y-0.5 pl-5 marker:text-pl-dim`}>{items.map((x, j) => <li key={j}>{inline(x)}</li>)}</Tag>);
+      out.push(<Tag key={key++} start={ordered && start > 1 ? start : undefined} className={`${ordered ? "list-decimal" : "list-disc"} space-y-0.5 pl-5 marker:text-pl-dim`}>{items.map((x, j) => <li key={j}>{inline(x)}</li>)}</Tag>);
       continue;
     }
     const para: string[] = [];
@@ -95,23 +98,48 @@ function Blocks({ src }: { src: string }) {
   return <>{out}</>;
 }
 
-/** inline: `code`, **bold**, *italic* / _italic_, [text](url), bare URLs */
+/** inline: ![caption](argus-lib://…) library pictures, `code`, **bold**, *italic* / _italic_, [text](url), bare URLs */
 export function inline(s: string): ReactNode[] {
-  const re = /(`[^`]+`)|(\*\*[^*]+\*\*|__[^_]+__)|(\*[^*\s][^*]*\*|_[^_\s][^_]*_)|(\[[^\]]+\]\((https?:\/\/[^)\s]+)\))|(https?:\/\/[^\s)<>]+)/g;
+  const re = /(!\[([^\]]*)\]\(([^)\s]+)\))|(`[^`]+`)|(\*\*[^*]+\*\*|__[^_]+__)|(\*[^*\s][^*]*\*|_[^_\s][^_]*_)|(\[[^\]]+\]\((https?:\/\/[^)\s]+)\))|(https?:\/\/[^\s)<>]+)/g;
   const out: ReactNode[] = [];
   let last = 0, m: RegExpExecArray | null, k = 0;
   while ((m = re.exec(s))) {
     if (m.index > last) out.push(s.slice(last, m.index));
     const t = m[0];
-    if (m[1]) out.push(<code key={k++} className="rounded bg-pl-bg3 px-1 py-px font-mono text-[12.5px] text-pl-gold">{t.slice(1, -1)}</code>);
-    else if (m[2]) out.push(<strong key={k++} className="font-semibold">{t.slice(2, -2)}</strong>);
-    else if (m[3]) out.push(<em key={k++}>{t.slice(1, -1)}</em>);
-    else if (m[4]) { const label = t.slice(1, t.indexOf("](")); out.push(<Link key={k++} href={m[5]}>{label}</Link>); }
-    else if (m[6]) out.push(<Link key={k++} href={t}>{t}</Link>);
+    if (m[1]) { out.push(<MdImage key={k++} caption={m[2]} src={m[3]} />); last = m.index + t.length; continue; }
+    const g = [m[0], ...m.slice(4)];
+    if (g[1]) out.push(<code key={k++} className="rounded bg-pl-bg3 px-1 py-px font-mono text-[12.5px] text-pl-gold">{t.slice(1, -1)}</code>);
+    else if (g[2]) out.push(<strong key={k++} className="font-semibold">{t.slice(2, -2)}</strong>);
+    else if (g[3]) out.push(<em key={k++}>{t.slice(1, -1)}</em>);
+    else if (g[4]) { const label = t.slice(1, t.indexOf("](")); out.push(<Link key={k++} href={g[5]}>{label}</Link>); }
+    else if (g[6]) out.push(<Link key={k++} href={t}>{t}</Link>);
     last = m.index + t.length;
   }
   if (last < s.length) out.push(s.slice(last));
   return out;
+}
+
+/** ![caption](src): only pictures of the offline library (our 127.0.0.1 proxy / argus-lib://); anything else
+ *  becomes its caption as text, nothing is fetched. Click opens the picture in «Библиотека». */
+function MdImage({ caption, src }: { caption: string; src: string }) {
+  const base = useLibImageBase();
+  const open = useCluster((s) => s.openInLibrary);
+  const [bad, setBad] = useState(false);
+  const path = libImagePath(src, base);
+  const url = libImageSrc(src, base);
+  if (!path || bad) return <span className="text-pl-dim">[{caption || "картинка"}]</span>;
+  if (!url) return null; // proxy base not known yet
+  const sp = splitContentPath(path);
+  return (
+    <span className="my-1 block max-w-sm">
+      <button className="panel block w-full overflow-hidden p-0 text-left hover:border-pl-blue/60" title={caption}
+        onClick={() => sp && open({ book: sp[0], path, title: caption })}>
+        <img src={url} alt={caption} loading="lazy" decoding="async" draggable={false} onError={() => setBad(true)}
+          className="block max-h-60 w-full bg-pl-bg0 object-contain" />
+        {caption && <span className="block border-t border-pl-line/70 px-3 py-1.5 text-xs leading-5 text-pl-mute">{caption}</span>}
+      </button>
+    </span>
+  );
 }
 
 const Link = ({ href, children }: { href: string; children: ReactNode }) => (

@@ -21,7 +21,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:8080 http://127.0.0.1:* https://huggingface.co; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://huggingface.co https://cdn-avatars.huggingface.co; frame-src http://127.0.0.1:*"
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:8080 http://127.0.0.1:* https://huggingface.co; style-src 'self' 'unsafe-inline'; img-src 'self' data: http://127.0.0.1:* https://huggingface.co https://cdn-avatars.huggingface.co; frame-src http://127.0.0.1:*"
     }
   },
   "bundle": {

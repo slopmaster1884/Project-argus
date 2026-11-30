@@ -1,6 +1,6 @@
 // Thin bridge to the Rust side. Falls back to mock data when opened in a plain browser (npm run dev).
 import type {
-  ArticleRef, ClusterNode, ClusterSnapshot, DiagReport, DiagStep, DiagVerdict, DiscoveredNode, DraftStatus, EngineView, HelperDelta, HelperReply, HelperView, ModelEntry, NodeRole, SplitEntry, SplitPlan,
+  ArticleRef, LibImage, ClusterNode, ClusterSnapshot, DiagReport, DiagStep, DiagVerdict, DiscoveredNode, DraftStatus, EngineView, HelperDelta, HelperReply, HelperView, ModelEntry, NodeRole, SplitEntry, SplitPlan,
   UpdateProgress, UpdateStatus,
 } from "./types";
 
@@ -280,11 +280,16 @@ async function libraryTool(name: string, args: Record<string, unknown>): Promise
     if (!hits.length) return { text: "в библиотеке ничего не найдено" };
     const text = hits.map((h, i) => `[${i + 1}] ${h.title} — book: ${h.book}, path: ${h.path}${h.snippet ? `\n    ${h.snippet}` : ""}`).join("\n")
       + "\n\nОткрой подходящую статью: library_open(book, path).";
-    return { text, cards: hits.slice(0, 5).map((h) => ({ title: h.title, book: h.book, bookTitle: h.bookTitle, path: h.path, snippet: h.snippet })) };
+    return { text, cards: hits.slice(0, 5).map((h) => ({ title: h.title, book: h.book, bookTitle: h.bookTitle, path: h.path, snippet: h.snippet, images: h.images })) };
   }
   const a = await libraryRead(String(args.book ?? ""), String(args.path ?? ""));
-  return { text: `«${a.title}» (${a.bookTitle || a.book}, ${a.path})\n\n${a.text}`,
-    cards: [{ title: a.title, book: a.book, bookTitle: a.bookTitle, path: a.path, snippet: a.text.replace(/\s+/g, " ").slice(0, 220) }] };
+  const imgs = (a.images ?? []).slice(0, 4);
+  const pics = imgs.length
+    ? "\n\nКартинки статьи (если подходит — приложи одну в ответ отдельной строкой ![подпись](адрес), адрес ровно как здесь):\n"
+      + imgs.map((im) => `- ![${im.caption || "рисунок"}](${im.lib || "argus-lib://" + im.path.replace(/^\/content\//, "")})`).join("\n")
+    : "";
+  return { text: `«${a.title}» (${a.bookTitle || a.book}, ${a.path})\n\n${a.text}${pics}`,
+    cards: [{ title: a.title, book: a.book, bookTitle: a.bookTitle, path: a.path, snippet: a.text.replace(/\s+/g, " ").slice(0, 220), images: imgs }] };
 }
 
 export async function runTool(name: string, args: Record<string, unknown>): Promise<ToolOutput> {
@@ -718,7 +723,8 @@ function mockAgentTurn(messages: ApiMessage[]): Promise<Completion> {
     const sys = String(messages.find((m) => m.role === "system")?.content ?? "");
     if (/«Командир»|«Commander»/.test(sys)) { // demo: library first, then a calm answer with a reference
       if (mockStep === 1) r({ content: "Сначала посмотрю в библиотеке.", toolCalls: [{ id: "c1", name: "library_search", arguments: JSON.stringify({ query: "очистка воды", lang: "ru" }) }] });
-      else r({ content: "Спокойно, по шагам:\n\n1. Дайте воде отстояться и процедите через чистую ткань.\n2. Прокипятите — это самый надёжный способ [1].\n3. Храните в чистой закрытой посуде [2].\n\nЕсли используете таблетки для обеззараживания — дозировку берите только из инструкции к средству и сверьте со статьёй [1].", toolCalls: [] });
+      else if (mockStep === 2) r({ content: "Открою пошаговую инструкцию.", toolCalls: [{ id: "c2", name: "library_open", arguments: JSON.stringify({ book: "wikihow_ru_maxi", path: "/content/wikihow_ru_maxi/A/Как_очистить_воду_в_походе" }) }] });
+      else r({ content: "Спокойно, по шагам:\n\n1. Дайте воде отстояться и процедите через чистую ткань [2].\n2. Если есть уголь и песок — соберите фильтр слоями, как на схеме:\n\n![Самодельный фильтр: ткань, уголь, песок, гравий](argus-lib://wikihow_ru_maxi/I/Filter_layers.png)\n\n3. Прокипятите — фильтр не убивает микробы, кипячение надёжнее всего [1].\n4. Храните в чистой закрытой посуде [2].\n\nЕсли используете таблетки для обеззараживания — дозировку берите только из инструкции к средству и сверьте со статьёй [1].", toolCalls: [] });
       return;
     }
     if (mockStep === 1) r({ content: "Посмотрю, что лежит в домашней папке.", toolCalls: [{ id: "c1", name: "list_dir", arguments: JSON.stringify({ path: "~" }) }] });
@@ -845,10 +851,10 @@ export interface KiwixBook {
   /** .zim bytes (0 = unknown) */ size: number; articleCount: number; mediaCount: number;
   /** device id, "manual" or "usb" */ node: string; nodeLabel: string; base: string;
 }
-export interface WikiHit { title: string; path: string; snippet: string; book: string; bookTitle: string; nodeLabel: string }
+export interface WikiHit { title: string; path: string; snippet: string; book: string; bookTitle: string; nodeLabel: string; images?: LibImage[] }
 export interface LibrarySource { node: string; label: string; base: string; transport: string; ok: boolean; error: string; books: number }
 export interface LibraryOverview { url: string; sources: LibrarySource[]; books: KiwixBook[] }
-export interface LibraryArticle { book: string; path: string; title: string; text: string; bookTitle: string; nodeLabel: string }
+export interface LibraryArticle { book: string; path: string; title: string; text: string; bookTitle: string; nodeLabel: string; images?: LibImage[] }
 export interface LibraryContext { block: string; hits: WikiHit[] }
 
 export const kiwixInfo = () => (isTauri ? tauriInvoke<KiwixInfo>("kiwix_info") : Promise.resolve({ url: "", base: MOCK_LIB.sources[0].base, phone: true }));
@@ -897,18 +903,24 @@ const MOCK_LIB: LibraryOverview = {
     { name: "wikivoyage_ru_all_maxi", title: "Викигид", path: "/content/wikivoyage_ru_all_maxi", language: "rus", summary: "Путеводитель", size: mb(310), articleCount: 7600, mediaCount: 9100, node: "lan:192.168.1.77:50052", nodeLabel: "Pixel 7 (Wi-Fi)", base: "" },
   ],
 };
-const MOCK_ARTICLES: { book: string; slug: string; title: string; snippet: string; body: string[] }[] = [
+// pictures: small diagrams generated locally (public/mock-lib, PIL), not real photos
+const MOCK_ARTICLES: { book: string; slug: string; title: string; snippet: string; body: string[]; pics?: [string, string][] }[] = [
   { book: "wikipedia_ru_medicine_maxi", slug: "Обеззараживание_воды", title: "Обеззараживание воды", snippet: "Обеззараживание воды — уничтожение болезнетворных микроорганизмов: кипячение, хлорирование, фильтрация, ультрафиолет…",
-    body: ["Обеззараживание воды — комплекс мер по уничтожению болезнетворных бактерий и вирусов в воде.", "Самый простой способ в походных условиях — кипячение. Химические методы (хлор, йод) требуют точной дозировки по инструкции к средству.", "(Пример страницы для демонстрации. В приложении здесь открывается настоящая статья из .zim с картинками и стилями.)"] },
+    body: ["Обеззараживание воды — комплекс мер по уничтожению болезнетворных бактерий и вирусов в воде.", "Самый простой способ в походных условиях — кипячение. Химические методы (хлор, йод) требуют точной дозировки по инструкции к средству.", "(Пример страницы для демонстрации. В приложении здесь открывается настоящая статья из .zim с картинками и стилями.)"],
+    pics: [["I/Boiling_pot.png", "Кипячение — самый надёжный способ обеззараживания"]] },
   { book: "wikihow_ru_maxi", slug: "Как_очистить_воду_в_походе", title: "Как очистить воду в походе", snippet: "Отстаивание, фильтр из ткани и угля, кипячение не менее минуты…",
-    body: ["Шаг 1. Дайте воде отстояться и процедите её через чистую ткань.", "Шаг 2. Прокипятите.", "Шаг 3. Храните в чистой закрытой посуде."] },
+    body: ["Шаг 1. Дайте воде отстояться и процедите её через чистую ткань.", "Шаг 2. Прокипятите.", "Шаг 3. Храните в чистой закрытой посуде."],
+    pics: [["I/Filter_layers.png", "Самодельный фильтр: ткань, уголь, песок, гравий"], ["I/Settling.png", "Отстаивание: муть оседает на дно"], ["I/Water_jug.png", "Храните в чистой закрытой посуде"]] },
   { book: "wikipedia_ru_medicine_maxi", slug: "Переохлаждение", title: "Переохлаждение", snippet: "Гипотермия — состояние, при котором температура тела падает ниже нормы…",
+    pics: [["I/Warm_blanket.png", "Укрыть и согревать постепенно"]],
     body: ["Переохлаждение (гипотермия) — понижение температуры тела ниже нормы.", "Первая помощь: укрыть от ветра и холода, снять мокрую одежду, согреть постепенно, дать тёплое питьё, если человек в сознании."] },
   { book: "wikipedia_en_medicine_maxi", slug: "Water_purification", title: "Water purification", snippet: "Water purification is the process of removing undesirable chemicals, biological contaminants…",
     body: ["Water purification is the process of removing undesirable chemicals, biological contaminants, suspended solids, and gases from water.", "(Sample page for the demo.)"] },
   { book: "wikivoyage_ru_all_maxi", slug: "Байкал", title: "Байкал", snippet: "Байкал — озеро тектонического происхождения в южной части Восточной Сибири…",
     body: ["Байкал — самое глубокое озеро на планете."] },
 ];
+const mockPics = (a: (typeof MOCK_ARTICLES)[number]): LibImage[] => (a.pics ?? []).map(([p, caption]) => ({
+  path: `/content/${a.book}/${p}`, lib: `argus-lib://${a.book}/${p}`, caption }));
 const mockBookTitle = (b: string) => MOCK_LIB.books.find((x) => x.name === b)?.title ?? b;
 const mockNodeOf = (b: string) => MOCK_LIB.books.find((x) => x.name === b)?.nodeLabel ?? "";
 function mockLibSearch(q: string, lang?: string, limit = 20): Promise<WikiHit[]> {
@@ -919,8 +931,9 @@ function mockLibSearch(q: string, lang?: string, limit = 20): Promise<WikiHit[]>
     const t = (a.title + " " + a.snippet).toLowerCase();
     return !w.length || w.some((x) => t.includes(x));
   });
-  const list = (hits.length ? hits : MOCK_ARTICLES.slice(0, 3)).slice(0, limit).map((a) => ({
+  const list = (hits.length ? hits : MOCK_ARTICLES.slice(0, 3)).slice(0, limit).map((a, i) => ({
     title: a.title, path: `/content/${a.book}/A/${a.slug}`, snippet: a.snippet, book: a.book, bookTitle: mockBookTitle(a.book), nodeLabel: mockNodeOf(a.book),
+    images: i < 3 ? mockPics(a) : undefined,
   }));
   return new Promise((r) => setTimeout(() => r(list), 400));
 }
@@ -929,7 +942,7 @@ function mockArticle(book: string, path: string): LibraryArticle {
   const b = sp?.[0] ?? book;
   const slug = (sp?.[1] ?? path).split("/").pop() ?? "";
   const a = MOCK_ARTICLES.find((x) => x.slug === decodeURIComponent(slug)) ?? MOCK_ARTICLES[0];
-  return { book: b, path: `/content/${b}/A/${a.slug}`, title: a.title, text: a.body.join("\n\n"), bookTitle: mockBookTitle(b), nodeLabel: mockNodeOf(b) };
+  return { book: b, path: `/content/${b}/A/${a.slug}`, title: a.title, text: a.body.join("\n\n"), bookTitle: mockBookTitle(b), nodeLabel: mockNodeOf(b), images: mockPics(a) };
 }
 /** demo reader page (srcdoc) */
 export function mockArticleHtml(path: string): string {
@@ -937,7 +950,7 @@ export function mockArticleHtml(path: string): string {
   const a = MOCK_ARTICLES.find((x) => x.slug === slug) ?? MOCK_ARTICLES[0];
   const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;");
   return `<!doctype html><meta charset="utf-8"><style>body{font:15px/1.6 Georgia,serif;max-width:760px;margin:24px auto;padding:0 20px;color:#202122;background:#fff}h1{font-weight:normal;border-bottom:1px solid #a2a9b1}figure{margin:16px 0;padding:8px;border:1px solid #c8ccd1;background:#f8f9fa;font-size:13px}.box{height:140px;background:linear-gradient(135deg,#9fc4d8,#d7e7c4)}</style>
-<h1>${esc(a.title)}</h1><figure><div class="box"></div>Иллюстрация (демо)</figure>${a.body.map((p) => `<p>${esc(p)}</p>`).join("")}`;
+<h1>${esc(a.title)}</h1>${mockPics(a).slice(0, 1).map((im) => `<figure><img src="${new URL("mock-lib" + im.path, document.baseURI).href}" style="max-width:100%"><figcaption>${esc(im.caption)}</figcaption></figure>`).join("") || `<figure><div class="box"></div>Иллюстрация (демо)</figure>`}${a.body.map((p) => `<p>${esc(p)}</p>`).join("")}`;
 }
 
 // ---- «Командир» (commander.rs): local tables + «Сводка дня»
