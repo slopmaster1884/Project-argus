@@ -218,6 +218,7 @@ jobs:
         with:
           tag_name: ${{ github.ref_name }}
           name: Argus ${{ github.ref_name }}
+          prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
           body_path: dist/RELEASE_BODY.md
           files: |
