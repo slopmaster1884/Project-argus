@@ -153,6 +153,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      # label-release-assets.sh lives in the repo; the artifact goes to dist/, which checkout does not touch.
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts
       - uses: actions/download-artifact@v8
         with:
           name: argus-node-pi-arm64
