@@ -72,14 +72,6 @@ pub fn ready_bases(service: &str) -> Vec<String> {
     v.into_iter().map(|s| s.base.clone()).collect()
 }
 
-/// Ready services of one kind with their device ids (the «Библиотека» lists books per node).
-pub fn ready_services(service: &str) -> Vec<NodeService> {
-    let m = services().lock().unwrap_or_else(|e| e.into_inner());
-    let mut v: Vec<NodeService> = m.values().filter(|s| s.service == service && s.state == "ready").cloned().collect();
-    v.sort_by_key(|s| (s.transport == "wifi", s.pc_port, s.device.clone()));
-    v
-}
-
 /// Base URL of a whisper server on any phone (USB or Wi-Fi), a ready one if there is one.
 pub fn whisper_base() -> Option<String> { bases("whisper").into_iter().next() }
 

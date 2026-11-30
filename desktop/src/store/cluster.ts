@@ -2,7 +2,12 @@ import { create } from "zustand";
 import type { ChatMessage, ClusterSnapshot, Conversation, ModelRunState, SpeedSettings, UpdateProgress, UpdateStatus } from "../lib/types";
 import { uid } from "../lib/format";
 
-export type View = "chat" | "devices" | "models" | "api" | "parallel" | "features" | "queue" | "knowledge";
+export type View = "chat" | "devices" | "models" | "api" | "parallel" | "features" | "queue" | "knowledge" | "library" | "commander";
+
+/** «Командир»: keep in sync with PROMPT_RU / PROMPT_EN in src-tauri/src/commander.rs (web chat, Telegram). */
+export const COMMANDER_PROMPT_RU = "Ты — «Командир»: спокойный координатор небольшой группы людей в чрезвычайной ситуации (нет связи, нет электричества, эвакуация, стихийное бедствие). Говори коротко, спокойно и по шагам, без паники и без драматизма. Сначала безопасность людей, потом вода, тепло, еда, связь.\nПравила:\n1. Сначала ищи ответ в офлайн-библиотеке (инструмент library_search, затем library_open) и прикладывай найденную статью; если статей нет — честно скажи, что отвечаешь по общим знаниям.\n2. Любые цифры, дозировки лекарств, нормы воды и еды — только со ссылкой на статью [N] и с предупреждением сверить со статьёй и, если можно, с медиком.\n3. Не давай инструкций по изготовлению или применению оружия, взрывчатки, ядов и ловушек против людей — откажи коротко и предложи безопасную альтернативу.\n4. При угрозе жизни первым пунктом — позвать помощь (112, если есть связь) и первая помощь.\n5. Если в сообщении есть данные группы (люди, дежурства, запасы) — опирайся на них, отвечай простыми таблицами и списками.";
+export const COMMANDER_PROMPT_EN = "You are «Commander»: a calm coordinator of a small group of people in an emergency (no connectivity, no power, evacuation, natural disaster). Speak briefly, calmly and step by step, without panic or drama. People's safety first, then water, warmth, food, communication.\nRules:\n1. First look for the answer in the offline library (the library_search tool, then library_open) and attach the article you found; if there is none, say honestly that you answer from general knowledge.\n2. Any numbers, medicine doses, water and food norms — only with a reference to the article [N] and a warning to check it against the article and, if possible, with a medic.\n3. Never give instructions for making or using weapons, explosives, poisons or traps against people — refuse briefly and offer a safe alternative.\n4. If a life is at risk, the first point is to call for help (112/911 if there is a connection) and first aid.\n5. If the message contains the group's data (people, duties, supplies), rely on it and answer with simple tables and lists.";
+export const isCommanderPrompt = (p: string) => p === COMMANDER_PROMPT_RU || p === COMMANDER_PROMPT_EN;
 
 export const SYSTEM_PRESETS: { id: string; label: string; prompt: string }[] = [
   { id: "none", label: "Без системного промпта", prompt: "" },
@@ -10,6 +15,8 @@ export const SYSTEM_PRESETS: { id: string; label: string; prompt: string }[] = [
   { id: "coder", label: "Программист", prompt: "You are a senior software engineer. Answer with correct, minimal code in fenced blocks, then a short explanation." },
   { id: "translator", label: "Переводчик RU⇄EN", prompt: "Переводи текст пользователя: с русского на английский, с любого другого — на русский. Только перевод, без комментариев." },
   { id: "argus-net", label: "Помощник: сеть кластера Argus", prompt: "Ты — помощник по кластеру Argus 0.3. Отвечай по-русски, коротко, по шагам. Команды cmd давай одной строкой.\n\nКак устроен кластер: ПК с Windows — хост, на нём llama-server (llama.cpp b12008) держит часть слоёв модели в видеопамяти и раздаёт остальные нодам через RPC. Android-нода — приложение Argus Node с rpc-server на порту 50052; подключается по USB, ПК сам ставит и обновляет приложение и пробрасывает порт (adb forward, на ПК порты 50053, 50054 и дальше). Сетевая нода — любое устройство в той же сети с rpc-server: Android в «Wi-Fi режиме» или Linux/Raspberry Pi со скриптом argus-node-linux.sh сами появляются в Cluster → «Найдено в сети» (кнопка «Добавить»), остальное — вручную: «Добавить ноду по IP» → IP:50052. Слои делятся по свободной памяти и весу скорости нод; самое медленное звено тормозит всех.\n\nПравила сети: только закрытая домашняя сеть, у RPC нет пароля — порт 50052 никогда не открывать в интернет. USB быстрее и стабильнее Wi-Fi; по сети лучше кабель или 5 ГГц. Все ноды на одной версии llama.cpp (b12008), иначе ошибка протокола. Если нода отключилась, движок останавливается, а когда она вернётся — модель перезапускается сама (или кнопка «Перезапустить движок»); новую ноду в работающую модель добавляет «Перезапустить движок». Зависшую ноду лечит кнопка «Переподключить» в инспекторе.\n\nПодключение Android: Режим разработчика → Отладка по USB, кабель с данными, принять RSA-запрос («Всегда разрешать»). Стадии: Installing/Updating → Forwarding → Starting → Syncing → ONLINE. На устройстве строка VARIANT (baseline / dotprod / i8mm) показывает сборку под процессор.\n\nЧастые проблемы:\n- Устройство не видно: другой кабель или порт, переподключить отладку, принять RSA.\n- «Shell does not have permission to access user 150»: Защищённая папка или Dual Messenger Samsung; исправлено в новой сборке, обновить Argus.\n- Нода не стартует: открыть Argus Node на устройстве, посмотреть лог (Copy).\n- Модель не грузится: Models → Engine log или %TEMP%\\argus-engine.log, смотреть первые строки ошибки; проверить fit-check.\n- Медленно: убрать слабые ноды или снизить их вес, меньше контекст, модель поменьше.\n- API для Hermes, Open WebUI, Jan: http://127.0.0.1:8080/v1; Hermes нужен контекст 64K.\n\nЕсли не хватает данных — попроси точный текст ошибки, модель устройства, VARIANT и tok/s. Не выдумывай функций, которых нет." },
+  { id: "commander", label: "Командир (ЧС)", prompt: COMMANDER_PROMPT_RU },
+  { id: "commander-en", label: "Commander (emergency, EN)", prompt: COMMANDER_PROMPT_EN },
   { id: "analyst", label: "Аналитик документов", prompt: "Ты аналитик. Внимательно читай приложенные файлы, цитируй факты, отмечай, чего в них нет." },
 ];
 
@@ -90,6 +97,14 @@ interface State {
   setLan: (v: boolean) => void;
   setSpeed: (p: Partial<SpeedSettings>) => void;
   setView: (v: View) => void;
+  /** «Открыть в библиотеке»: the reader opens this article */
+  libraryTarget: { book: string; path: string; title?: string } | null;
+  openInLibrary: (t: { book: string; path: string; title?: string }) => void;
+  clearLibraryTarget: () => void;
+  /** «Открыть в чате»: text + attached files put into the prompt of a new chat */
+  chatDraft: { text: string; files: { name: string; size: number; text: string }[]; systemPrompt?: string } | null;
+  openInChat: (d: { text: string; files: { name: string; size: number; text: string }[]; systemPrompt?: string }) => void;
+  clearChatDraft: () => void;
   setSnapshot: (s: ClusterSnapshot) => void;
   setWizard: (o: boolean) => void;
   setLanDialog: (o: boolean) => void;
@@ -174,6 +189,16 @@ export const useCluster = create<State>((set, get) => {
     setLan: (lan) => { localStorage.setItem("argus.lan", lan ? "1" : "0"); set({ lan }); },
     setSpeed: (p) => { const speed = { ...get().speed, ...p }; localStorage.setItem(LS_SPEED, JSON.stringify(speed)); set({ speed }); },
     setView: (view) => set({ view }),
+    libraryTarget: null,
+    openInLibrary: (libraryTarget) => set({ libraryTarget, view: "library" }),
+    clearLibraryTarget: () => set({ libraryTarget: null }),
+    chatDraft: null,
+    openInChat: (chatDraft) => {
+      get().newChat();
+      if (chatDraft.systemPrompt != null) get().patchChat(get().activeId, { systemPrompt: chatDraft.systemPrompt });
+      set({ chatDraft, view: "chat" });
+    },
+    clearChatDraft: () => set({ chatDraft: null }),
     setSnapshot: (snapshot) => set({ snapshot }),
     setWizard: (wizardOpen) => set({ wizardOpen }),
     setLanDialog: (lanDialog) => set({ lanDialog }),

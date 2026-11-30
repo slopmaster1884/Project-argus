@@ -4,6 +4,7 @@ import { Check, Copy, FileText, Pencil, RotateCcw, Wrench } from "lucide-react";
 import type { ChatMessage } from "../lib/types";
 import Markdown from "./Markdown";
 import { TOOL_LABEL, short } from "../lib/agent";
+import { ArticleCards } from "./ArticleCard";
 
 /** Log-style message block, as in Palantir AIP: role header + content, no bubbles. */
 export default memo(MessageBubble);
@@ -54,6 +55,7 @@ function MessageBubble({ m, model, onRegenerate, onEdit }: {
           {m.sources.map((src) => <span key={src} title={src} className="tag max-w-[260px] truncate border border-pl-line2 normal-case text-pl-mute">{src.split(/[\\/]/).pop()}</span>)}
         </div>
       ) : null}
+      {m.cards?.length ? <ArticleCards cards={m.cards} /> : null}
       {m.pending && !m.content && <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-blink bg-pl-blue align-middle" />}
       {m.toolCalls?.map((c) => (
         <div key={c.id} className="mt-2 flex min-w-0 items-center gap-2 border border-pl-line bg-pl-bg1 px-2 py-1 font-mono text-2xs text-pl-mute">
@@ -72,6 +74,7 @@ function ToolResult({ m }: { m: ChatMessage }) {
     <div className="ml-4 border-l-2 border-pl-gold/50 pl-4">
       <div className="mb-1 font-mono text-2xs uppercase tracking-wider text-pl-gold">↳ {TOOL_LABEL[m.toolName ?? ""] ?? m.toolName} · результат</div>
       {m.image && <img src={m.image} alt="screenshot" className="mb-2 max-h-72 max-w-full border border-pl-line2" />}
+      {m.cards?.length ? <div className="mb-2"><ArticleCards cards={m.cards} max={m.toolName === "library_open" ? 1 : 3} /></div> : null}
       <pre className="overflow-x-auto whitespace-pre-wrap bg-pl-bg0 p-2 font-mono text-2xs leading-4 text-pl-mute">{long && !open ? m.content.slice(0, 400) + "…" : m.content}</pre>
       {long && <button className="font-mono text-2xs text-pl-dim hover:text-pl-text" onClick={() => setOpen(!open)}>{open ? "свернуть" : "показать всё"}</button>}
     </div>

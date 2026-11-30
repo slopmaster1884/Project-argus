@@ -118,7 +118,8 @@ async fn sources(st: &AppState) -> Vec<Source> {
         out.push(Source { node: "manual".into(), label, base: url, transport: "manual".into() });
     }
     let names: HashMap<String, String> = st.nodes.lock().await.values().map(|n| (n.id.clone(), n.name.clone())).collect();
-    for s in crate::nodesvc::ready_services("kiwix") {
+    let ready = crate::nodesvc::nodesvc_list().await.unwrap_or_default().into_iter().filter(|s| s.service == "kiwix" && s.state == "ready");
+    for s in ready {
         if out.iter().any(|o| o.base == s.base) { continue; }
         let label = names.get(&s.device).cloned().unwrap_or_else(|| s.device.clone());
         out.push(Source { node: s.device.clone(), label, base: s.base.clone(), transport: s.transport.clone() });
