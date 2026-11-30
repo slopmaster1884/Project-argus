@@ -13,6 +13,8 @@ import ParallelTest from "./components/ParallelTest";
 import FeaturesView from "./components/FeaturesView";
 import QueueView from "./components/QueueView";
 import KnowledgeView from "./components/KnowledgeView";
+import LibraryView from "./components/LibraryView";
+import CommanderView, { useCommanderDaily } from "./components/CommanderView";
 import UsbWizard from "./components/UsbWizard";
 import StatusBar from "./components/StatusBar";
 import LanDialog from "./components/LanDialog";
@@ -30,6 +32,7 @@ import { setPlatform } from "./lib/agent";
 export default function App() {
   const { view, setSnapshot, wizardOpen, lanDialog, netDiag, tourOpen, firstRunOpen, setRun, updateDialog, aboutOpen } = useCluster();
   const nodeAsk = useNodeToAsk();
+  useCommanderDaily(); // «Командир»: daily summary by itself (when turned on)
   const ui = useAppearanceUi();
   const [splashDone, setSplashDone] = useState(0);
   const endSplash = useCallback(() => setSplashDone(useAppearanceUi.getState().splash), []);
@@ -98,6 +101,8 @@ export default function App() {
           {view === "features" && <FeaturesView />}
           {view === "queue" && <QueueView />}
           {view === "knowledge" && <KnowledgeView />}
+          {view === "library" && <LibraryView />}
+          {view === "commander" && <CommanderView />}
         </main>
       </div>
       <StatusBar />
